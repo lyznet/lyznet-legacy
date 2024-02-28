@@ -6,13 +6,12 @@ import os
 from scipy.integrate import solve_ivp
 import random
 import pandas as pd
-import time 
 import lyznet
 
-plt.rcParams['pdf.fonttype'] = 42
-rc('font', **{'family': 'Linux Libertine O'})
-plt.rcParams['font.size'] = 16
-plt.rcParams['mathtext.fontset'] = 'stix'
+# plt.rcParams['pdf.fonttype'] = 42
+# rc('font', **{'family': 'Linux Libertine O'})
+# plt.rcParams['font.size'] = 16
+# plt.rcParams['mathtext.fontset'] = 'stix'
 
 
 device = 'cuda' if torch.cuda.is_available() else 'cpu'
