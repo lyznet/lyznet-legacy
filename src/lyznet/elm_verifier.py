@@ -276,8 +276,8 @@ def lipschitz_elm_verifier(system, weights, bias, beta, c2_P,
 
 
 def numpy_elm_verifier(system, weights, bias, beta, c2_P, 
-                       tol=1e-4, accuracy=1e-2, num_of_jobs=32):
-    config = lyznet.utils.config_dReal(number_of_jobs=num_of_jobs, tol=tol)
+                       tol=1e-4, accuracy=1e-2, number_of_jobs=32):
+    config = lyznet.utils.config_dReal(number_of_jobs=number_of_jobs, tol=tol)
     xlim = system.domain
 
     x = [dreal.Variable(f"x{i}") 
@@ -319,7 +319,8 @@ def numpy_elm_verifier(system, weights, bias, beta, c2_P,
     c1_V = lyznet.utils.bisection_glb(Check_inclusion, 0, 100, accuracy)
     print(f"Verified V<={c1_V} is contained in x^TPx<={c2_P}.")
     c2_V = lyznet.reach_verifier_dreal(system, x, V_learn, f, c1_V, 
-                                       tol=tol, accuracy=accuracy)
+                                       tol=tol, accuracy=accuracy,
+                                       number_of_jobs=number_of_jobs)
     print(f"Verified V<={c2_V} will reach V<={c1_V} and hence x^TPx<={c2_P}.")
     end_time = time.time()
     print(f"Time taken for verifying Lyapunov function of {system.name}: " 

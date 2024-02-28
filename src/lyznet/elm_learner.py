@@ -216,16 +216,6 @@ def numpy_elm_learner(system, num_hidden_units=100, num_colloc_pts=3000,
         return A, b    
 
     def compute_one_boundary(samples, weights, bias):
-        # N = samples.shape[0]
-        # m = weights.shape[0]
-        # A = np.zeros((m, N))
-        # b = np.ones(N)    
-        # for i in range(N):
-        #     x = samples[i].reshape(-1, 1)
-        #     H = np.matmul(weights, x) + bias
-        #     sigma_H = activation(H)
-        #     A[:, i] = sigma_H.squeeze() 
-
         H = np.dot(weights, samples.T) + bias
         A = activation(H)
         N = samples.shape[0]
@@ -245,8 +235,10 @@ def numpy_elm_learner(system, num_hidden_units=100, num_colloc_pts=3000,
             y_edge_points = np.linspace(y_min, y_max, num_points_per_edge)
 
             # Generate edge points for the first two dimensions
-            edge_points = np.array([[x, y] for x in [x_min, x_max] for y in y_edge_points] +
-                                   [[x, y] for x in x_edge_points for y in [y_min, y_max]])
+            edge_points = np.array([[x, y] for x in [x_min, x_max] 
+                                    for y in y_edge_points] +
+                                   [[x, y] for x in x_edge_points 
+                                    for y in [y_min, y_max]])
 
             if len(domain) == 2:
                 return edge_points
@@ -255,8 +247,9 @@ def numpy_elm_learner(system, num_hidden_units=100, num_colloc_pts=3000,
             for dim_values in domain[2:]:
                 min_val, max_val = dim_values
                 for fixed_val in [min_val, max_val]:
-                    fixed_points = np.full((len(edge_points), len(domain)), fixed_val)
-                    fixed_points[:, :2] = edge_points  # Fill the first two dimensions with edge points
+                    fixed_points = np.full((len(edge_points), len(domain)), 
+                                           fixed_val)
+                    fixed_points[:, :2] = edge_points  
                     other_dims_fixed_points.append(fixed_points)
 
             return np.vstack(other_dims_fixed_points)
@@ -341,20 +334,9 @@ def numpy_elm_learner(system, num_hidden_units=100, num_colloc_pts=3000,
         b = np.hstack((b, b_data))
 
     if next_K is not None:
-        # print("Computing linear gain loss...")
-        # lyznet.tik()
-        # A4, b4 = compute_controller_jacobian_loss_at_zero(weights, bias, next_K)
-        # A4 = pre_K.reshape(-1, m).T        
-
         A4, b4 = compute_gain_loss(weights, bias, next_K)
-
-        # lyznet.utils.compute_controller_gain_ELM_loss_numpy(
-        #                     W, b, R_inv_numpy, (system.B).T, Dg_zero
-        #                     )
-        # b4 = next_K.flatten()
         A = np.hstack((A, A4))
         b = np.hstack((b, b4))
-        # lyznet.tok()
 
     reg_matrix = np.eye(A.shape[0]) * lambda_reg
     A_reg = np.vstack((A.T, np.sqrt(lambda_reg) * reg_matrix))

@@ -97,12 +97,12 @@ def extract_dreal_SimpleNet(model, x):
 
 def neural_verifier(system, model, c2_P=None, c1_V=0.1, c2_V=1, 
                     tol=1e-4, accuracy=1e-2, 
-                    net_type=None, num_of_jobs=32, verifier=None):
+                    net_type=None, number_of_jobs=32, verifier=None):
     # {x^TPx<=c2_P}: target quadratic-Lyapunov level set 
     # c1_V: target Lyapunov level set if c2_P is not specified
     # c2_V: maximal level to be verified
 
-    config = lyznet.utils.config_dReal(number_of_jobs=32, tol=tol)
+    config = lyznet.utils.config_dReal(number_of_jobs=number_of_jobs, tol=tol)
     xlim = system.domain
 
     # Create dReal variables based on the number of symbolic variables
@@ -184,7 +184,7 @@ def neural_verifier(system, model, c2_P=None, c1_V=0.1, c2_V=1,
         print(f"Target level set not specificed. Set it to be V<={c1_V}.")        
     c2_V = lyznet.reach_verifier_dreal(system, x, V_learn, f, c1_V, c_max=c2_V, 
                                        tol=tol, accuracy=accuracy,
-                                       num_of_jobs=32)
+                                       number_of_jobs=number_of_jobs)
     print(f"Verified V<={c2_V} will reach V<={c1_V}.")
     end_time = time.time()
     print(f"Time taken for verifying Lyapunov function of {system.name}: " 

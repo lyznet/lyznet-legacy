@@ -24,9 +24,6 @@ class DynamicalSystem:
         self.Q = Q if Q is not None else np.eye(len(self.symbolic_f))
         self.P = self.compute_quadratic_lyapunov_function() 
 
-        # self.f_numpy = [sympy.lambdify(self.symbolic_vars, f_i) 
-        #                 for f_i in self.f]
-
         self.f_numpy = sympy.lambdify(
             self.symbolic_vars, self.symbolic_f, modules=['numpy']
             )
@@ -52,14 +49,6 @@ class DynamicalSystem:
         return self.P
 
     def compute_linearization(self):
-        # # compute with sympy (possibly with dReal for Jacobian):
-        # jacobian = sympy.Matrix(self.symbolic_f).jacobian(self.symbolic_vars)
-        # # jacobian = lyznet.utils.compute_jacobian_sp_dreal(self.symbolic_f, self.symbolic_vars)
-        # origin = {var: 0 for var in self.symbolic_vars}
-        # jacobian_at_origin = jacobian.subs(origin)
-        # jacobian_np = np.array(jacobian_at_origin).astype(np.float64)
-
-        # compute with dReal:
         jacobian_np = np.array(
             lyznet.utils.compute_jacobian_np_dreal(
                 self.symbolic_f, self.symbolic_vars
@@ -80,9 +69,6 @@ class ControlAffineSystem(DynamicalSystem):
         self.g_numpy = sympy.lambdify(
             self.symbolic_vars, self.symbolic_g, modules=['numpy']
             )
-
-        # self.g_torch = lambda x: lyznet.utils.lambdify_matrix_torch(
-        #     self.symbolic_g, self.symbolic_vars, x)
 
         self.g_torch = lambda x: lyznet.utils.numpy_to_torch(x, self.g_numpy)
 

@@ -5,8 +5,8 @@ import lyznet
 
 
 def reach_verifier_dreal(system, x, V, f, c1, c_max=100, 
-                         tol=1e-4, accuracy=1e-4, num_of_jobs=32):
-    config = lyznet.utils.config_dReal(number_of_jobs=num_of_jobs, tol=tol)
+                         tol=1e-4, accuracy=1e-4, number_of_jobs=32):
+    config = lyznet.utils.config_dReal(number_of_jobs=number_of_jobs, tol=tol)
     xlim = system.domain
     epsilon = 1e-4
 
@@ -32,7 +32,8 @@ def reach_verifier_dreal(system, x, V, f, c1, c_max=100,
     return c_best
 
 
-def quadratic_reach_verifier(system, c1_P, tol=1e-4, accuracy=1e-4):
+def quadratic_reach_verifier(system, c1_P, tol=1e-4, accuracy=1e-4,
+                             number_of_jobs=32):
     # Create dReal variables based on the number of symbolic variables
     x = [
         dreal.Variable(f"x{i}") 
@@ -56,7 +57,8 @@ def quadratic_reach_verifier(system, c1_P, tol=1e-4, accuracy=1e-4):
 
     start_time = time.time()
     c2_P = reach_verifier_dreal(system, x, V, f, c1_P, c_max=100, 
-                                tol=tol, accuracy=accuracy)
+                                tol=tol, accuracy=accuracy,
+                                number_of_jobs=number_of_jobs)
 
     if c2_P is None:
         c2_P = c1_P
