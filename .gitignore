@@ -3,6 +3,4 @@ __pycache__/
 *.pyc
 lyznet.egg-info/
 results/
-cdc24/
-acc24/
-cdc23
+wip/

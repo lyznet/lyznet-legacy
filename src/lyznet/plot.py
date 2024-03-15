@@ -8,11 +8,11 @@ import random
 import pandas as pd
 import lyznet
 
-# plt.rcParams['pdf.fonttype'] = 42
-# rc('font', **{'family': 'Linux Libertine O'})
-# plt.rcParams['font.size'] = 16
-# plt.rcParams['mathtext.fontset'] = 'stix'
 
+rc('font', **{'family': 'Linux Libertine O'})
+plt.rcParams['pdf.fonttype'] = 42
+plt.rcParams['font.size'] = 16
+plt.rcParams['mathtext.fontset'] = 'stix'
 
 device = 'cuda' if torch.cuda.is_available() else 'cpu'
 

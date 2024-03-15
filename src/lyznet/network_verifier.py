@@ -49,7 +49,8 @@ def decompose_system(system, topology):
             internal_dynamics.append(sum(internal_terms))
             external_dynamics.append(sum(external_terms))
         subsystem = lyznet.DynamicalSystem(internal_dynamics, group_domain, 
-                                           name=f"subsystem_{group}")
+                                           name=f"subsystem_{group}",
+                                           symbolic_vars=group_vars)
         subsystems.append(subsystem)
         interconnections.append(external_dynamics)
 
@@ -90,12 +91,15 @@ def verify_network_local_stability(systems, interconnections, c_P,
         for i, system in enumerate(systems):
             eig_min_P = np.min(np.linalg.eigvals(systems[i].P))
             eig_max_P = np.max(np.linalg.eigvals(systems[i].P))
-
+            rii = lyznet.local_self_gain_verifier(
+                                system, c1_P[i] * scale
+                            )
+            if rii is None:
+                print("Verification failed for scaling factor: ", scale)
+                return True               
             gain_matrix[i, i] = (
                 - 1 / eig_max_P 
-                + 2 * lyznet.local_self_gain_verifier(
-                    system, c1_P[i] * scale
-                ) / eig_min_P
+                + 2 * rii / eig_min_P
             )
 
         for i, interconnect in enumerate(interconnections):
@@ -109,17 +113,32 @@ def verify_network_local_stability(systems, interconnections, c_P,
                         # print("term: ", term)
                         # print("k: ", k)
                         for j, subsystem in enumerate(systems):
-                            eig_min_Pj = np.min(np.linalg.eigvals(subsystem.P))
-                            if any(var in subsystem.symbolic_vars 
-                                   for var in term.free_symbols):
-                                # print("j", j)
-                                rii, rij = lyznet.local_gain_verifier(
-                                    systems[i], c1_P[i]*scale, subsystem, 
-                                    c1_P[j]*scale, term, k
-                                )
-                                # print(f"r_{i}{j}: ", rij)
-                                gain_matrix[i, j] = rij / eig_min_Pj
-                                gain_matrix[i, i] += (2*rii + rij) / eig_min_Pi
+                            if j != i: 
+                                eig_min_Pj = np.min(
+                                    np.linalg.eigvals(subsystem.P)
+                                    )
+                                # print(f"subsystem_{j} symbolic_vars: ", subsystem.symbolic_vars)
+                                if any(var in subsystem.symbolic_vars 
+                                       for var in term.free_symbols):
+                                    # print("j", j)
+                                    rii, rij = lyznet.local_gain_verifier(
+                                        systems[i], c1_P[i]*scale, subsystem, 
+                                        c1_P[j]*scale, term, k
+                                    )
+                                    # rij = lyznet.local_gain_verifier(
+                                    #     systems[i], c1_P[i]*scale, subsystem, 
+                                    #     c1_P[j]*scale, term, k
+                                    # )
+                                    if rij is None and rii is not None:
+                                        print("Verification failed for "
+                                              "scaling factor: ", scale)
+                                        return True                                       
+                                    # print(f"r_{i}{j}: ", rij)
+                                    gain_matrix[i, j] = rij / eig_min_Pj
+                                    gain_matrix[i, i] += (
+                                        2*rii + rij
+                                        ) / eig_min_Pi
+                                    # gain_matrix[i, i] += 2*rij / eig_min_Pi
 
         # np.set_printoptions(precision=3)
         # print("Local gain matrix R:\n ", gain_matrix)
@@ -250,6 +269,19 @@ def local_gain_verifier(system1, c1, system2, c2, interconnection_term, k,
 
     x_bound = lyznet.utils.get_bound(x, xlim, V1, c2_V=c1)
     y_bound = lyznet.utils.get_bound(y, ylim, V2, c2_V=c2)
+
+    # frobenius_norm_sq_P_Dg = (frobenius_norm_sq_P_Dg_y 
+    #                           + frobenius_norm_sq_P_Dg_x)
+
+    # def Check_local_self_gain(r):
+    #     h = frobenius_norm_sq_P_Dg <= r**2
+    #     condition = dreal.logical_imply(dreal.logical_and(x_bound, y_bound), h)
+    #     # print("condition: ", condition)
+    #     return dreal.CheckSatisfiability(dreal.logical_not(condition), config)
+
+    # r = lyznet.utils.bisection_lub(Check_local_self_gain, 0, 100, accuracy)
+
+    # return r
 
     def Check_local_self_gain(r):
         h = frobenius_norm_sq_P_Dg_x <= r**2
@@ -382,14 +414,19 @@ def verify_network_quadratic_reach(systems, interconnections, c1_P, c_P):
                             # print("term: ", term)
                             # print("k: ", k)
                             for j, subsystem in enumerate(systems):
-                                if any(var in subsystem.symbolic_vars 
-                                       for var in term.free_symbols):
-                                    # print("j", j)
-                                    term_gain = lyznet.quadratic_gain_verifier(
-                                        systems[i], c2_V[i], 
-                                        subsystem, c2_V[j], term, k
-                                    )
-                                    total_gain += term_gain
+                                if j != i: 
+                                    if any(var in subsystem.symbolic_vars 
+                                           for var in term.free_symbols):
+                                        # print("j", j)
+                                        term_gain = lyznet.quadratic_gain_verifier(
+                                            systems[i], c2_V[i], 
+                                            subsystem, c2_V[j], term, k
+                                        )
+                                        if term_gain is None: 
+                                            print("Verification failed "
+                                                  f"for scaling factor: {scale}")
+                                        else:    
+                                            total_gain += term_gain
                 if (total_gain == total_gains[i]) and iteration != 0:
                     # print(f"Total gain for subsystem {i+1} remained "
                     #       " the same. Skipped self gain verification.")

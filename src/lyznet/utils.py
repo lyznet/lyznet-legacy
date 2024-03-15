@@ -119,7 +119,7 @@ def bisection_lub(Check_bound, low, high, accuracy=1e-4):
         elif result is None:
             high = mid
             best = mid
-            print("Currently verified level: ", best)
+            # print("Currently verified level: ", best)
     return best
 
 
@@ -180,6 +180,18 @@ def matrix_multiply_dreal(A, B):
                 result_dreal[i][j] += A[i][k] * B[k][j]
     
     return result_dreal
+
+
+def generate_NN_perturbation_dReal_to_Sympy(W_np, beta_np, symbolic_vars):
+    dreal_vars = [dreal.Variable(str(var)) for var in symbolic_vars]
+    Wx_dreal = numpy.dot(W_np, dreal_vars) 
+    # print("Wx_dreal: ", Wx_dreal)  
+    tanh_Wx_dreal = [dreal.tanh(Wx_dreal[j]) for j in range(len(Wx_dreal))]    
+    beta_tanh_Wx_dreal = numpy.dot(beta_np, tanh_Wx_dreal)   
+    # print("beta_tanh_Wx_dreal: ", beta_tanh_Wx_dreal)
+    result_sympy = sympy.Matrix([sympy.sympify(str(entry), evaluate=False) 
+                                 for entry in beta_tanh_Wx_dreal])
+    return result_sympy
 
 
 def sympy_matrix_multiply_dreal(A, B, symbolic_vars):

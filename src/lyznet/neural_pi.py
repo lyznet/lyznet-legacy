@@ -113,7 +113,10 @@ def get_controller_torch_from_Net(net, g_torch, R_inv_numpy):
     return lambda x: u_func(x, net)
 
 
-def get_controller_numpy_from_ELM(W, b, beta, g_numpy, R_inv_numpy):
+def get_controller_numpy_from_ELM(W, b, beta, g_numpy, R_inv_numpy, loss_mode):
+    def activation(x):
+        return np.tanh(x)
+
     def activation_prime(x):
         return 1 - np.square(np.tanh(x))
 
@@ -129,6 +132,16 @@ def get_controller_numpy_from_ELM(W, b, beta, g_numpy, R_inv_numpy):
         k_x_temp = np.einsum('nkd,ndi->nki', g_x_transposed, dv_x)
         k_x = -0.5 * np.einsum('ij,njk->nik', R_inv_numpy, k_x_temp)
         k_x = np.squeeze(k_x, axis=-1)
+        # for Zubov_GHJB
+        if loss_mode == "Zubov_GHJB":
+            sigma_H = activation(H)
+            v_x = np.einsum('mi,nm->ni', beta_reshaped, sigma_H)
+            divisor = 0.1 * (1 - v_x)
+            divisor_reshaped = divisor.reshape(-1, 1)
+            k_x = k_x / divisor_reshaped
+            # mask = v_x > 0.9
+            # k_x[mask] = 0
+            # k_x[~mask] = k_x[~mask] / divisor_reshaped[~mask]        
         return k_x
 
     return u_func_vectorized   
@@ -137,7 +150,8 @@ def get_controller_numpy_from_ELM(W, b, beta, g_numpy, R_inv_numpy):
 def elm_pi(system, initial_u=None, num_of_iters=10, num_colloc_pts=3000,
            width=10, data=None, n_samples=3000, f_numpy=None, g_numpy=None,
            plot_each_iteration=None, verify=None, test=None, final_plot=None,
-           gain_loss=None, plot_dim1=None, plot_dim2=None):
+           gain_loss=None, final_test=True, mode=None, one_boundary=None,
+           return_model=None):
     start_time = time.time()
     print("-" * 50)
     print("Extreme learning machine policy iteration (ELM-PI):")
@@ -152,7 +166,7 @@ def elm_pi(system, initial_u=None, num_of_iters=10, num_colloc_pts=3000,
     print("LQR gain K: ", system.K)
 
     if initial_u is None:
-        initial_u = -sp.Matrix(system.K) * sp.Matrix(system.symbolic_vars)
+        initial_u = sp.Matrix(system.K) * sp.Matrix(system.symbolic_vars)
 
     print("Initial controller: ", initial_u)
 
@@ -228,12 +242,17 @@ def elm_pi(system, initial_u=None, num_of_iters=10, num_colloc_pts=3000,
 
         system.name = iter_name
 
+        if mode == "Zubov":
+            loss_mode = "Zubov_GHJB"
+        else:
+            loss_mode = "Lyapunov_GHJB"
+
         W, b, beta, model_path = lyznet.numpy_elm_learner(
             system, num_hidden_units=width, 
             num_colloc_pts=num_colloc_pts,
-            lambda_reg=0.0, loss_mode="Lyapunov_GHJB", omega=omega,
+            lambda_reg=0.0, loss_mode=loss_mode, omega=omega,
             u_func=u_func, f_numpy=f_numpy, g_numpy=g_numpy, test=test,
-            next_K=next_K, Dg_zero=Dg_zero
+            next_K=next_K, Dg_zero=Dg_zero, c2_P=0.3, one_boundary=one_boundary
             )
 
         if plot_each_iteration is True: 
@@ -245,12 +264,11 @@ def elm_pi(system, initial_u=None, num_of_iters=10, num_colloc_pts=3000,
                           phase_portrait=True, 
                           plot_trajectories=True, 
                           plot_cost=True, u_func=u_func, Q=system.Q, 
-                          R=system.R, closed_loop_f_numpy=f_u_numpy,
-                          dim1=plot_dim1, dim2=plot_dim2)
+                          R=system.R, closed_loop_f_numpy=f_u_numpy)
 
         if iter_num <= num_of_iters:
             u_func = get_controller_numpy_from_ELM(
-                W, b, beta, g_numpy, R_inv_numpy
+                W, b, beta, g_numpy, R_inv_numpy, loss_mode
                 )
             if gain_loss is not None:
                 pre_K = lyznet.utils.compute_controller_gain_ELM_loss_numpy(
@@ -273,12 +291,22 @@ def elm_pi(system, initial_u=None, num_of_iters=10, num_colloc_pts=3000,
                       plot_cost=True, u_func=u_func, Q=system.Q, 
                       R=system.R, closed_loop_f_numpy=f_u_numpy)
 
+    if final_test is True: 
+        W, b, beta, model_path = lyznet.numpy_elm_learner(
+            system, num_hidden_units=width, 
+            num_colloc_pts=num_colloc_pts,
+            lambda_reg=0.0, loss_mode=loss_mode, omega=omega,
+            u_func=u_func, f_numpy=f_numpy, g_numpy=g_numpy, test=True
+            )
+    if return_model:
+        return W, b, beta
+        
     if verify is True:
         sys_name = f"{sys_name}_final_verified"
         W, b, beta, model_path = lyznet.numpy_elm_learner(
             system, num_hidden_units=width, 
             num_colloc_pts=num_colloc_pts,
-            lambda_reg=0.1, loss_mode="Lyapunov_GHJB", omega=omega,
+            lambda_reg=0.1, loss_mode=loss_mode, omega=omega,
             u_func=u_func, f_numpy=f_numpy, g_numpy=g_numpy
             )
 
@@ -292,7 +320,7 @@ def elm_pi(system, initial_u=None, num_of_iters=10, num_colloc_pts=3000,
         c1_P = lyznet.local_stability_verifier(closed_loop_sys)
         c2_P = lyznet.quadratic_reach_verifier(closed_loop_sys, c1_P)
         c1_V, c2_V = lyznet.numpy_elm_verifier(closed_loop_sys, W, b, beta, 
-                                               c2_P, accuracy=1e-4)
+                                               c2_P)
 
         lyznet.plot_V(closed_loop_sys, elm_model=[W, b, beta], 
                       model_path=model_path, 
@@ -302,7 +330,8 @@ def elm_pi(system, initial_u=None, num_of_iters=10, num_colloc_pts=3000,
 def neural_pi(system, f_torch=None, g_torch=None, initial_u=None, 
               num_of_iters=10, lr=0.001, 
               layer=2, width=10, num_colloc_pts=300000, max_epoch=5,
-              data=None, n_samples=3000):
+              data=None, n_samples=3000, plot_each_iteration=None,
+              final_plot=None, verify=None):
 
     sys_name = system.name
     domain = system.domain
@@ -324,7 +353,7 @@ def neural_pi(system, f_torch=None, g_torch=None, initial_u=None,
     print("K: ", system.K)
 
     if initial_u is None:
-        initial_u = -sp.Matrix(system.K) * sp.Matrix(system.symbolic_vars)
+        initial_u = sp.Matrix(system.K) * sp.Matrix(system.symbolic_vars)
 
     print("Initial controller: ", initial_u)
 
@@ -357,17 +386,6 @@ def neural_pi(system, f_torch=None, g_torch=None, initial_u=None,
         print("u_expr evaluated at origin:", u_expr_at_origin)
 
         f_u = get_closed_loop_f_expr(f_expr, g_expr, u_expr, symbolic_vars)
-
-        # # test point evaluation to debug
-
-        # point = torch.full((1, len(system.symbolic_vars)), 0.1, dtype=torch.float32)
-        # print("u_func value at origin:", u_func(point))
-        # print("f_torch value at origin:", f_torch(point))
-        # print("g_torch value at origin:", g_torch(point))
-        # f_u_values = f_torch(point) + torch.bmm(
-        #     g_torch(point), u_func(point)
-        #     ).squeeze()
-        # print("f_u_values: ", f_u_values)
 
         closed_loop_sys = lyznet.DynamicalSystem(f_u, domain, iter_sys_name)
 
@@ -410,15 +428,12 @@ def neural_pi(system, f_torch=None, g_torch=None, initial_u=None,
             K=next_K_tensor, initial_net=initial_net
             )
 
-        # c1_P = lyznet.local_stability_verifier(closed_loop_sys)
-        # c2_P = lyznet.quadratic_reach_verifier(closed_loop_sys, c1_P)
-        # c1_V, c2_V = lyznet.neural_verifier(closed_loop_sys, net, c1_V=0.1)
-        lyznet.plot_V(closed_loop_sys, net, model_path, 
-                      # phase_portrait=True, 
-                      plot_trajectories=True,
-                      # c1_V=c1_V,
-                      # c2_V=0.1, 
-                      plot_cost=True, u_func=u_func, Q=system.Q, R=system.R)
+        if plot_each_iteration: 
+            lyznet.plot_V(closed_loop_sys, net, model_path, 
+                          phase_portrait=True, 
+                          plot_trajectories=True,
+                          plot_cost=True, u_func=u_func, Q=system.Q, 
+                          R=system.R)
 
         if iter_num <= num_of_iters:
             u_expr = get_controller_expr_from_Net(
@@ -429,20 +444,26 @@ def neural_pi(system, f_torch=None, g_torch=None, initial_u=None,
                 net, g_torch, R_inv_numpy
                 )
             initial_net = net
-    
-    f_u = get_closed_loop_f_expr(f_expr, g_expr, u_expr, symbolic_vars)
-    model_path = f"{model_path}_final"
-    closed_loop_sys = lyznet.DynamicalSystem(f_u, domain, sys_name) 
-    # c1_P = lyznet.local_stability_verifier(closed_loop_sys)
-    # c2_P = lyznet.quadratic_reach_verifier(closed_loop_sys, c1_P)
-    # c1_V, c2_V = lyznet.neural_verifier(closed_loop_sys, net, c2_P=c2_P,
-    #                                     accuracy=1e-4)
-    # c1_V, c2_V = lyznet.neural_verifier(closed_loop_sys, net, c1_V=0.01)   
-    lyznet.plot_V(closed_loop_sys, net, model_path, 
-                  phase_portrait=True, 
-                  plot_trajectories=True, 
-                  # c1_P=c1_P,
-                  # c2_P=c2_P,
-                  # c1_V=c1_V,
-                  # c2_V=c2_V, 
-                  plot_cost=True, u_func=u_func, Q=system.Q, R=system.R)
+
+    if final_plot:     
+        f_u = get_closed_loop_f_expr(f_expr, g_expr, u_expr, symbolic_vars)
+        closed_loop_sys = lyznet.DynamicalSystem(f_u, domain, sys_name) 
+        lyznet.plot_V(closed_loop_sys, net, model_path, 
+                      phase_portrait=True, 
+                      plot_trajectories=True, 
+                      plot_cost=True, u_func=u_func, Q=system.Q, R=system.R)
+
+    if verify: 
+        if final_plot is None: 
+            f_u = get_closed_loop_f_expr(f_expr, g_expr, u_expr, symbolic_vars)
+        c1_P = lyznet.local_stability_verifier(closed_loop_sys)
+        c2_P = lyznet.quadratic_reach_verifier(closed_loop_sys, c1_P)
+        c1_V, c2_V = lyznet.neural_verifier(closed_loop_sys, net, c2_P=c2_P)
+        lyznet.plot_V(closed_loop_sys, net, model_path, 
+                      phase_portrait=True, 
+                      plot_trajectories=True, 
+                      c1_P=c1_P,
+                      c2_P=c2_P,
+                      c1_V=c1_V,
+                      c2_V=c2_V, 
+                      )

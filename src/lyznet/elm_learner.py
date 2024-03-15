@@ -3,6 +3,7 @@ import time
 import torch
 import torch.nn as nn
 import lyznet
+import scipy
 
 
 class ElmNet(nn.Module):
@@ -102,7 +103,8 @@ def numpy_elm_learner(system, num_hidden_units=100, num_colloc_pts=3000,
                       loss_mode="Lyapunov", data=None, lambda_reg=0.1, mu=0.1, 
                       omega=None, u_func=None, f_numpy=None, g_numpy=None,
                       test=None, next_K=None, pre_K=None, 
-                      weights=None, bias=None, samples=None, Dg_zero=None): 
+                      weights=None, bias=None, samples=None, Dg_zero=None,
+                      return_test_loss=False, one_boundary=True, c2_P=None): 
     def activation(x):
         return np.tanh(x)
 
@@ -136,7 +138,7 @@ def numpy_elm_learner(system, num_hidden_units=100, num_colloc_pts=3000,
         if loss_mode == "Zubov": 
             A = (np.einsum('mnd,nd->mn', batched_gradients, f_x) 
                  - mu * np.einsum('nm,n->mn', sigma_H, omega_values))
-            b = - mu * omega(samples)  
+            b = - mu * omega_values  
 
         elif loss_mode == "Lyapunov_GHJB":
             if g_numpy is None:
@@ -150,6 +152,17 @@ def numpy_elm_learner(system, num_hidden_units=100, num_colloc_pts=3000,
 
             A = np.einsum('mnd,nd->mn', batched_gradients, f_u)
             b = - omega_values
+        
+        elif loss_mode == "Zubov_GHJB":
+            if g_numpy is None:
+                g_numpy = system.g_numpy_vectorized
+            g_x = g_numpy(samples)
+            u = u_func(samples)
+            f_u = f_x + np.einsum('ndk,nk->nd', g_x, u)
+            A = (np.einsum('mnd,nd->mn', batched_gradients, f_u)
+                 - mu * np.einsum('nm,n->mn', sigma_H, omega_values))
+            b = - mu * omega_values
+
         else:
             A = np.einsum('mnd,nd->mn', batched_gradients, f_x)
             b = - omega_values
@@ -317,11 +330,11 @@ def numpy_elm_learner(system, num_hidden_units=100, num_colloc_pts=3000,
 
     boundary_weight = 100
 
-    if loss_mode == "Zubov" and data is None:
+    if (((loss_mode == "Zubov" or loss_mode == "Zubov_GHJB") and data is None)
+            and one_boundary):
         # Add extra 1-boundary condition for solving Zubov equation
         boundary_points = generate_boundary_points(system.domain, 100)
         A3, b3 = compute_one_boundary(boundary_points, weights, bias)
-
         A = np.hstack((A1, boundary_weight * A2, boundary_weight * A3))
         b = np.hstack((b1, boundary_weight * b2, boundary_weight * b3))
     else:
@@ -338,6 +351,25 @@ def numpy_elm_learner(system, num_hidden_units=100, num_colloc_pts=3000,
         A = np.hstack((A, A4))
         b = np.hstack((b, b4))
 
+    if c2_P is not None and (loss_mode == "Zubov" or loss_mode == "Zubov_GHJB"):
+        # Sampling points that satisfy xT*system.P*x <= c2_P
+        valid_samples = []
+        while len(valid_samples) < 1000:
+            sample = np.random.uniform([dim[0] for dim in system.domain], 
+                                       [dim[1] for dim in system.domain], (1, d))
+            if np.dot(np.dot(sample, system.P), sample.T) <= c2_P:
+                valid_samples.append(sample)
+        valid_samples = np.vstack(valid_samples)
+        
+        # Computing A_extra, b_extra with 100 weight
+        A_extra, b_extra = compute_residuals_vectorized(valid_samples, weights, bias)
+        A_extra *= 100  # Applying weight
+        b_extra *= 100  # Applying weight
+        
+        # Augmenting A and b with A_extra and b_extra
+        A = np.hstack((A, A_extra))
+        b = np.hstack((b, b_extra))
+
     reg_matrix = np.eye(A.shape[0]) * lambda_reg
     A_reg = np.vstack((A.T, np.sqrt(lambda_reg) * reg_matrix))
     b_reg = np.hstack((b, np.zeros(A.shape[0])))
@@ -346,6 +378,8 @@ def numpy_elm_learner(system, num_hidden_units=100, num_colloc_pts=3000,
     lyznet.tik()
     # beta, residuals, _, _ = np.linalg.lstsq(A.T, b, rcond=None)
     beta, residuals, _, _ = np.linalg.lstsq(A_reg, b_reg, rcond=None)
+    # beta, residuals, _, _ = scipy.linalg.lstsq(A_reg, b_reg, 
+    #                                            lapack_driver='gelsd')
     lyznet.tok()
 
     print("Square Residual Sum:", residuals)  
@@ -366,4 +400,7 @@ def numpy_elm_learner(system, num_hidden_units=100, num_colloc_pts=3000,
         num_data_points = data.shape[0]
         model_path = f"{model_path}_data={num_data_points}"
 
-    return weights, bias, beta, model_path
+    if return_test_loss:
+        return weights, bias, beta, model_path, max_residual_error
+    else:
+        return weights, bias, beta, model_path

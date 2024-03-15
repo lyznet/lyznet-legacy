@@ -30,7 +30,6 @@ net, model_path = lyznet.neural_learner(system, data=data, lr=0.001, layer=2,
 # Call the neural lyapunov verifier
 c1_V, c2_V = lyznet.neural_verifier(system, net, c2_P)
 
-
 def sos_V(x1, x2):
     return (
         -2.92714753486e-06 * x1 + 3.57112799075e-05 * x2 
