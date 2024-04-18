@@ -6,6 +6,7 @@ import random
 import lyznet
 import time 
 import sys
+from z3 import *
 
 
 def tik():
@@ -152,6 +153,51 @@ def sympy_to_dreal(expr, subs):
         return subs[expr]
     else:
         return dreal.Expression(expr)
+
+
+def sympy_to_z3(expr, subs):
+    """
+    Convert a SymPy expression to a Z3 expression.
+
+    Args:
+    - expr: A SymPy expression.
+    - subs: A dictionary mapping SymPy symbols to Z3 variables.
+    """
+    if expr.is_Add:
+        return sum(sympy_to_z3(arg, subs) for arg in expr.args)
+    elif expr.is_Mul:
+        return sympy.prod(sympy_to_z3(arg, subs) for arg in expr.args)
+    elif expr.is_Pow:
+        base = sympy_to_z3(expr.base, subs)
+        # Z3 does not support real power, only integer. Handle special cases.
+        if expr.exp.is_Integer:
+            return base**int(expr.exp)
+        else:
+            raise NotImplementedError("Z3 only supports integer exponents.")
+    elif expr.is_Function:
+        # Handle specific functions, like Abs, Sin, Cos, etc.
+        if expr.func.__name__ == "Abs":
+            return z3.Abs(sympy_to_z3(expr.args[0], subs))
+        else:
+            # Attempt to find a matching Z3 function
+            func = getattr(z3, expr.func.__name__, None)
+            if func is not None:
+                return func(*[sympy_to_z3(arg, subs) for arg in expr.args])
+            else:
+                raise NotImplementedError(f"Function '{expr.func.__name__}' is not implemented in Z3")
+    elif expr.is_Symbol:
+        # Convert single symbols to Z3 variables
+        if expr in subs:
+            return subs[expr]
+        else:
+            raise ValueError(f"Symbol '{expr}' not found in subs dictionary.")
+    elif expr.is_Number:
+        # Convert SymPy numbers to Z3 numbers
+        return RealVal(expr)
+    else:
+        # This branch is for constants and should be handled appropriately
+        # This might need to handle more specific cases or throw an error
+        return expr
 
 
 def extract_sympy_Net(net, sympy_vars=None):
@@ -426,6 +472,25 @@ def get_controller_from_Net_dreal(net, R_inv_sym, g_matrix, symbolic_vars):
     u_matrix_sympy = sympy.Matrix([sympy.sympify(str(expr), evaluate=False) 
                                   for expr in result_dreal])
     return u_matrix_sympy
+
+
+def read_controller_from_Net_dreal(net, symbolic_vars):
+    dreal_vars = [dreal.Variable(str(v)) for v in symbolic_vars]
+    u_net_dreal = lyznet.extract_dreal_UNet(net, dreal_vars)
+    u_matrix_sympy = [sympy.sympify(str(expr), evaluate=False) 
+                      for expr in u_net_dreal]
+    return u_matrix_sympy
+
+
+def dreal_to_z3(dreal_expr, z3_variables):
+    dreal_expr_str = str(dreal_expr)
+    var_map = {f"x{i}": var for i, var in enumerate(z3_variables, start=1)}
+    
+    for dreal_name, z3_var in var_map.items():
+        dreal_expr_str = dreal_expr_str.replace(dreal_name, f"var_map['{dreal_name}']")
+    
+    z3_expr = eval(dreal_expr_str, {"var_map": var_map, "z3": z3})    
+    return z3_expr
 
 
 def compute_jacobian_np_dreal(symbolic_f, symbolic_vars):

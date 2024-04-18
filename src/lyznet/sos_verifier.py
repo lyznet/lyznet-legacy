@@ -4,7 +4,7 @@ import lyznet
 
 
 def sos_reach_verifier(system, sos_V_sympy, c2_P, tol=1e-4, accuracy=1e-2,
-                       number_of_jobs=32):
+                       number_of_jobs=32, c_max=1):
     config = lyznet.utils.config_dReal(number_of_jobs=number_of_jobs, tol=tol)
     xlim = system.domain
 
@@ -48,7 +48,7 @@ def sos_reach_verifier(system, sos_V_sympy, c2_P, tol=1e-4, accuracy=1e-2,
     print(f"Verified V<={c1_V} is contained in x^TPx<={c2_P}.")
 
     c2_V = lyznet.reach_verifier_dreal(system, x, sos_V_dreal, f, c1_V, 
-                                       c_max=1, tol=tol, accuracy=accuracy,
+                                       c_max=c_max, tol=tol, accuracy=accuracy,
                                        number_of_jobs=number_of_jobs)
     print(f"Verified V<={c2_V} will reach V<={c1_V} and hence x^TPx<={c2_P}.")
     end_time = time.time()

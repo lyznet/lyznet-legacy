@@ -379,7 +379,7 @@ def numpy_elm_learner(system, num_hidden_units=100, num_colloc_pts=3000,
     # beta, residuals, _, _ = np.linalg.lstsq(A.T, b, rcond=None)
     beta, residuals, _, _ = np.linalg.lstsq(A_reg, b_reg, rcond=None)
     # beta, residuals, _, _ = scipy.linalg.lstsq(A_reg, b_reg, 
-    #                                            lapack_driver='gelsd')
+    #                                            lapack_driver='gelsy')
     lyznet.tok()
 
     print("Square Residual Sum:", residuals)  

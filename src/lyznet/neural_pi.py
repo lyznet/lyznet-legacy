@@ -138,10 +138,10 @@ def get_controller_numpy_from_ELM(W, b, beta, g_numpy, R_inv_numpy, loss_mode):
             v_x = np.einsum('mi,nm->ni', beta_reshaped, sigma_H)
             divisor = 0.1 * (1 - v_x)
             divisor_reshaped = divisor.reshape(-1, 1)
-            k_x = k_x / divisor_reshaped
-            # mask = v_x > 0.9
-            # k_x[mask] = 0
-            # k_x[~mask] = k_x[~mask] / divisor_reshaped[~mask]        
+            # k_x = k_x / divisor_reshaped
+            mask = v_x > 0.99
+            k_x[mask] = 0
+            k_x[~mask] = k_x[~mask] / divisor_reshaped[~mask]        
         return k_x
 
     return u_func_vectorized   
@@ -150,7 +150,7 @@ def get_controller_numpy_from_ELM(W, b, beta, g_numpy, R_inv_numpy, loss_mode):
 def elm_pi(system, initial_u=None, num_of_iters=10, num_colloc_pts=3000,
            width=10, data=None, n_samples=3000, f_numpy=None, g_numpy=None,
            plot_each_iteration=None, verify=None, test=None, final_plot=None,
-           gain_loss=None, final_test=True, mode=None, one_boundary=None,
+           gain_loss=None, final_test=True, mode=None, one_boundary=True,
            return_model=None):
     start_time = time.time()
     print("-" * 50)
@@ -458,7 +458,8 @@ def neural_pi(system, f_torch=None, g_torch=None, initial_u=None,
             f_u = get_closed_loop_f_expr(f_expr, g_expr, u_expr, symbolic_vars)
         c1_P = lyznet.local_stability_verifier(closed_loop_sys)
         c2_P = lyznet.quadratic_reach_verifier(closed_loop_sys, c1_P)
-        c1_V, c2_V = lyznet.neural_verifier(closed_loop_sys, net, c2_P=c2_P)
+        c1_V, c2_V = lyznet.neural_verifier(closed_loop_sys, net, 
+                                            c2_P, c2_V=10)
         lyznet.plot_V(closed_loop_sys, net, model_path, 
                       phase_portrait=True, 
                       plot_trajectories=True, 

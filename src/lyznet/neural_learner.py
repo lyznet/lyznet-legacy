@@ -26,6 +26,24 @@ class Net(nn.Module):
         return x
 
 
+class UNet(nn.Module):
+    def __init__(self, num_inputs, num_layers, width, num_outputs):
+        super(UNet, self).__init__()
+        self.layers = nn.ModuleList()
+        self.layers.append(nn.Linear(num_inputs, width))
+        for _ in range(num_layers - 1):
+            self.layers.append(nn.Linear(width, width))
+        # Use num_outputs in the final layer
+        self.final_layer = nn.Linear(width, num_outputs)
+
+    def forward(self, x):
+        for layer in self.layers:
+            x = layer(x)
+            x = torch.tanh(x)   
+        x = self.final_layer(x)
+        return x
+
+
 class PolyNet(nn.Module):
     def __init__(self, num_inputs, num_layers, width, zero_bias=False):
         super(PolyNet, self).__init__()
@@ -400,6 +418,181 @@ def Homo_Lyapunov_loss(x, net, system, mu=1e-2):
     return loss
 
 
+def sample_boundary_points(batch_size, domain, device):
+    dim = len(domain)
+    boundary_x = []
+    for d in domain:
+        # Randomly choose an edge for each dimension
+        edge_vals = torch.tensor(d, device=device)
+        boundary_points = (torch.rand(batch_size, 1, device=device) > 0.5).float() * edge_vals[1] + \
+                          (torch.rand(batch_size, 1, device=device) <= 0.5).float() * edge_vals[0]
+        boundary_x.append(boundary_points)
+    
+    # Randomly fix one dimension to be on the boundary for each point
+    for i in range(batch_size):
+        fixed_dim = torch.randint(0, dim, (1,))
+        boundary_x[fixed_dim][i] = torch.tensor(
+            domain[fixed_dim], 
+            device=device).view(2, 1)[torch.randint(0, 2, (1,))]
+
+    boundary_x = torch.cat(boundary_x, dim=1)
+    return boundary_x
+
+
+def Sontag_CLF_loss(x, net, system, f_torch=None, g_torch=None): 
+    # training a CLF using Sontag's universal formula for stabilizing
+    x.requires_grad = True
+    if f_torch is None: 
+        f_values = evaluate_dynamics(system.f_torch, x)
+        f_tensor = torch.stack(f_values, dim=1)
+    else: 
+        f_tensor = f_torch(x)
+    # print("f_tensor: ", f_tensor.shape)
+
+    if g_torch is None:
+        g_torch = system.g_torch
+    g_values = g_torch(x)
+    # print("g_values: ", g_values.shape)
+    g_transposed = g_values.transpose(1, 2)
+
+    zero_tensor = torch.zeros_like(x[0]).unsqueeze(0).to(device)
+    V_zero = net(zero_tensor)
+    V = net(x).squeeze()
+    V_grad = torch.autograd.grad(V.sum(), x, create_graph=True, 
+                                 retain_graph=True)[0]
+    V_grad_unsqueezed = V_grad.unsqueeze(-1)
+    # print("V_grad: ", V_grad.shape)    
+
+    a_x = torch.sum(V_grad * f_tensor, dim=1)
+    # print("a_x: ", a_x.shape)
+    
+    b_x = torch.bmm(g_transposed, V_grad_unsqueezed).squeeze(-1)
+    # print("b_x: ", b_x.shape)
+
+    # epsilon = 1e-8
+    # b_x_denom = b_x.pow(2).clamp(min=epsilon)  
+
+    b_x_norm_squared = torch.sum(b_x ** 2, dim=1, keepdim=True)
+    b_x_norm_fourth = b_x_norm_squared ** 2
+
+    threshold = 1e-8
+    mask = b_x_norm_squared > threshold
+
+    u_sontag = torch.zeros_like(b_x)
+    # Apply the mask directly with operations
+    masked_a_x = a_x[mask.squeeze(-1)]
+    masked_b_x = b_x[mask.squeeze(-1)]
+    masked_b_x_norm_squared = b_x_norm_squared[mask].squeeze(-1)
+    masked_b_x_norm_fourth = b_x_norm_fourth[mask].squeeze(-1)
+
+    u_sontag_temp = - (masked_a_x + torch.sqrt(masked_a_x**2 
+                       + masked_b_x_norm_fourth)) / masked_b_x_norm_squared
+
+    u_sontag[mask.squeeze(-1)] = u_sontag_temp[:, None] * masked_b_x
+    # print("u_sontag:", u_sontag.shape)
+
+    f_u_values = f_tensor + torch.bmm(
+        g_values, u_sontag.unsqueeze(2)
+        ).squeeze()
+    # print("f_u: ", f_u_values.shape)
+
+    V_dot = (V_grad * f_u_values).sum(dim=1)
+    # print("V_dot", V_dot.shape)
+
+    # Sampling boundary points
+    boundary_x = sample_boundary_points(x.size(0), system.domain, device)
+    
+    # Compute V for boundary points
+    V_boundary = net(boundary_x).squeeze()
+
+    norm_sq = (x**2).sum(dim=1)
+    
+    loss = (
+            torch.relu(V_dot + 0.1*norm_sq)**2 
+            + torch.relu(-V + 0.1*norm_sq)**2 
+            + V_zero**2 
+            + torch.relu(V - 1)**2 
+            + torch.relu(1 - V_boundary)**2
+           ).mean()
+
+    return loss
+
+
+def Sontag_controller_loss(x, net, system, f_torch=None, g_torch=None, 
+                           V_clf=None): 
+    # training a neural controller using a control Lyapunov function V_clf
+    # and Sontag's universal formula 
+    # V_clf is defaulted to the quadratic Lyapunov function x^T*P*x, where P
+    # solves the ARE for LQR, i.e. P = system.P
+
+    if V_clf is None and system.P is not None:
+        P = torch.tensor(system.P, dtype=torch.float32)
+        
+        def V_clf(x):
+            return torch.sum(x @ P * x, dim=1)
+
+    if V_clf is None:
+        V_clf = lambda x: torch.sum(x**2, dim=1)
+        # V_clf = lambda x: x[:, 0]**2 + x[:, 0]*x[:, 1] + x[:, 1]**2
+
+    x.requires_grad = True
+    if f_torch is None: 
+        f_values = evaluate_dynamics(system.f_torch, x)
+        f_tensor = torch.stack(f_values, dim=1)
+    else: 
+        f_tensor = f_torch(x)
+    # print("f_tensor: ", f_tensor.shape)
+
+    if g_torch is None:
+        g_torch = system.g_torch
+    g_values = g_torch(x)
+    # print("g_values: ", g_values.shape)
+    g_transposed = g_values.transpose(1, 2)
+
+    V = V_clf(x)
+    V_grad = torch.autograd.grad(V.sum(), x, create_graph=True, 
+                                 retain_graph=True)[0]
+    V_grad_unsqueezed = V_grad.unsqueeze(-1)
+
+    # print("V_grad: ", V_grad.shape)    
+    # a(x) = dV * f_torch
+    a_x = torch.sum(V_grad * f_tensor, dim=1)
+    # print("a_x: ", a_x.shape)
+    
+    # b(x) = dV * g_torch
+    b_x = torch.bmm(g_transposed, V_grad_unsqueezed).squeeze(-1)
+    # print("b_x: ", b_x.shape)
+
+    # epsilon = 1e-8
+    # b_x_denom = b_x.pow(2).clamp(min=epsilon)  
+
+    b_x_norm_squared = torch.sum(b_x ** 2, dim=1, keepdim=True)
+    b_x_norm_fourth = b_x_norm_squared ** 2
+
+    threshold = 1e-8
+    mask = b_x_norm_squared > threshold
+
+    u_sontag = torch.zeros_like(b_x)
+    # Apply the mask directly with operations
+    masked_a_x = a_x[mask.squeeze(-1)]
+    masked_b_x = b_x[mask.squeeze(-1)]
+    masked_b_x_norm_squared = b_x_norm_squared[mask].squeeze(-1)
+    masked_b_x_norm_fourth = b_x_norm_fourth[mask].squeeze(-1)
+
+    u_sontag_temp = - (masked_a_x + torch.sqrt(masked_a_x**2 
+                       + masked_b_x_norm_fourth)) / masked_b_x_norm_squared
+
+    u_sontag[mask.squeeze(-1)] = u_sontag_temp[:, None] * masked_b_x
+    u = net(x).squeeze()
+
+    # print(u_sontag.shape)
+    # print("u: ", u.shape)
+
+    loss = torch.mean(u_sontag - u)**2
+
+    return loss
+
+
 def HJB_loss(x, net, system, omega=None, u_func=None, 
              f_torch=None, g_torch=None, R_inv=None):
     # Learning optimal value function and control by solving HJB
@@ -505,7 +698,7 @@ def HJB_loss(x, net, system, omega=None, u_func=None,
 
 def loss_function_selector(loss_mode, net, x, system, data_tensor, 
                            v_max, transform, omega, u_func, f_torch, g_torch, 
-                           R_inv, K):
+                           R_inv, K, V_clf):
     if loss_mode == 'Zubov':
         loss = Zubov_loss(x, net, system, v_max=v_max, transform=transform)
         if data_tensor is not None:
@@ -529,7 +722,13 @@ def loss_function_selector(loss_mode, net, x, system, data_tensor,
 
     elif loss_mode == 'HJB':
         loss = HJB_loss(x, net, system, f_torch, g_torch)
+
+    elif loss_mode == 'Sontag_CLF':
+        loss = Sontag_CLF_loss(x, net, system, f_torch, g_torch)
         
+    elif loss_mode == 'Sontag_Controller':
+        loss = Sontag_controller_loss(x, net, system, f_torch, g_torch, V_clf)
+
     elif loss_mode == 'Data':
         if data_tensor is not None:
             loss = torch.mean(
@@ -564,7 +763,7 @@ def generate_model_path(system, data, N, max_epoch,
 
 def training_loop(system, net, x_train, optimizer, data_tensor, max_epoch, 
                   batch_size, loss_mode, v_max, transform, omega, u_func,
-                  f_torch, g_torch, R_inv, K):
+                  f_torch, g_torch, R_inv, K, V_clf):
     num_samples = x_train.shape[0]
     num_batches = num_samples // batch_size
 
@@ -592,7 +791,7 @@ def training_loop(system, net, x_train, optimizer, data_tensor, max_epoch,
             loss = loss_function_selector(loss_mode, net, x_batch, 
                                           system, data_tensor, 
                                           v_max, transform, omega, u_func,
-                                          f_torch, g_torch, R_inv, K)
+                                          f_torch, g_torch, R_inv, K, V_clf)
 
             optimizer.zero_grad()
             loss.backward()
@@ -619,7 +818,7 @@ def neural_learner(system, data=None, loss_mode='Zubov', layer=3, width=10,
                    lr=0.01, overwrite=False, transform=None, v_max=200, 
                    net_type=None, omega=default_omega, u_func=None,
                    f_torch=None, g_torch=None, R_inv=None, K=None,
-                   initial_net=None, homo_deg=None): 
+                   initial_net=None, homo_deg=None, V_clf=None): 
     domain = system.domain
     d = len(system.symbolic_vars)
 
@@ -641,6 +840,9 @@ def neural_learner(system, data=None, loss_mode='Zubov', layer=3, width=10,
             net = HomoPolyNet(d, layer, width).to(device)
     elif net_type == "Positive":
         net = PosNet(d, layer, width).to(device)
+    elif loss_mode == "Sontag_Controller":
+        k = system.symbolic_g.shape[1]
+        net = UNet(d, layer, width, k).to(device)
     else: 
         net = Net(d, layer, width).to(device)
 
@@ -673,7 +875,7 @@ def neural_learner(system, data=None, loss_mode='Zubov', layer=3, width=10,
 
     training_loop(system, net, x_train, optimizer, data_tensor, max_epoch, 
                   batch_size, loss_mode, v_max, transform, omega, u_func,
-                  f_torch, g_torch, R_inv, K)
+                  f_torch, g_torch, R_inv, K, V_clf)
 
     print(f"Model trained: {model_path}")
     torch.save(net, model_path)

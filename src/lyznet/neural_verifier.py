@@ -23,6 +23,25 @@ def extract_dreal_Net(model, x):
     return V_net
 
 
+def extract_dreal_UNet(model, x):
+    layers = len(model.layers) 
+    weights = [layer.weight.data.cpu().numpy() for layer in model.layers]
+    biases = [layer.bias.data.cpu().numpy() for layer in model.layers]
+
+    final_layer_weight = model.final_layer.weight.data.cpu().numpy()
+    final_layer_bias = model.final_layer.bias.data.cpu().numpy()
+
+    h = x
+    for i in range(layers):
+        z = np.dot(h, weights[i].T) + biases[i]
+        h = [dreal.tanh(z[j]) for j in range(len(weights[i]))]
+    
+    U_net = [np.dot(h, final_layer_weight[i]) + final_layer_bias[i] 
+             for i in range(final_layer_weight.shape[0])]
+    # U_net = np.dot(h, final_layer_weight.T) + final_layer_bias
+    return U_net
+
+
 def extract_dreal_PolyNet(model, x):
     layers = len(model.layers) 
     weights = [layer.weight.data.cpu().numpy() for layer in model.layers]

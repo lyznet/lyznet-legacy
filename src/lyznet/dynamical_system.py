@@ -58,7 +58,8 @@ class DynamicalSystem:
 
 
 class ControlAffineSystem(DynamicalSystem):
-    def __init__(self, f, g, domain, name, Q=None, R=None):
+    def __init__(self, f, g, domain, name, Q=None, R=None, u_func_numpy=None, 
+                 u_expr=None):
         super().__init__(f, domain, name, Q=Q)
         self.system_type = "ControlAffineSystem"
         # self.g = g
@@ -78,6 +79,33 @@ class ControlAffineSystem(DynamicalSystem):
                   np.eye(self.A.shape[1]))
 
         self.P, self.K = self.compute_lqr_gain()
+
+        # adding expressions/functions for controller (initilized to linear)
+        if u_expr is None and self.K is not None:
+            self.u_expr = sympy.Matrix(self.K) * sympy.Matrix(self.symbolic_vars)
+        else:
+            self.u_expr = u_expr
+
+        if u_func_numpy is None:
+            self.u_func_numpy = self.default_u_func_numpy
+        else:
+            self.u_func_numpy = u_func_numpy
+
+        # use vectorized numpy functions to handle batch inputs
+        self.closed_loop_f_numpy = lyznet.get_closed_loop_f_numpy(
+                                self, self.f_numpy_vectorized, 
+                                self.g_numpy_vectorized, 
+                                self.u_func_numpy 
+                                )
+
+    def default_u_func_numpy(self, x):
+        u_expr_numpy = sympy.lambdify(self.symbolic_vars, self.u_expr, 
+                                      modules=['numpy'])
+        x = np.atleast_2d(x)
+        u_value_transposed = np.transpose(u_expr_numpy(*x.T))
+        u_value = np.transpose(u_value_transposed, (0, 2, 1))
+        output = np.squeeze(u_value, axis=-1)
+        return output
 
     def g_numpy_vectorized(self, samples):
         if samples.ndim == 1:

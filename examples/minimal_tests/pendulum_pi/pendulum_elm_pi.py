@@ -19,4 +19,4 @@ initial_u = sp.Matrix([-(1/40)*x1 - (19.6/40)*sp.sin(x1)])
 system = lyznet.ControlAffineSystem(f, g, domain, sys_name, R=R)
 
 lyznet.elm_pi(system, initial_u=initial_u, num_of_iters=10, width=200, 
-              num_colloc_pts=3000, final_plot=True, plot_each_iteration=True)
+              num_colloc_pts=3000, final_plot=True)

@@ -1,5 +1,6 @@
 from matplotlib import rc
 import matplotlib.pyplot as plt
+from matplotlib.patches import Rectangle, Circle
 import torch
 import numpy as np
 import os
@@ -9,10 +10,10 @@ import pandas as pd
 import lyznet
 
 
-# rc('font', **{'family': 'Linux Libertine O'})
-# plt.rcParams['pdf.fonttype'] = 42
-# plt.rcParams['font.size'] = 16
-# plt.rcParams['mathtext.fontset'] = 'stix'
+rc('font', **{'family': 'Linux Libertine O'})
+plt.rcParams['pdf.fonttype'] = 42
+plt.rcParams['font.size'] = 16
+plt.rcParams['mathtext.fontset'] = 'stix'
 
 device = 'cuda' if torch.cuda.is_available() else 'cpu'
 
@@ -85,8 +86,9 @@ def simulate_trajectories(system, model_path, n=50, T=10,
     else: 
         # For non-autonomous systems, ensure closed_loop_f_numpy is provided
         if closed_loop_f_numpy is None:
-            raise ValueError("The system is not autonomous, "
-                             "but a closed-loop vector field is not given.")
+            # raise ValueError("The system is not autonomous, "
+            #                  "but a closed-loop vector field is not given.")
+            closed_loop_f_numpy = system.closed_loop_f_numpy
         f = lambda t, x: closed_loop_f_numpy(x)
 
     lyznet.tik()
@@ -132,10 +134,11 @@ def evaluate_vector_field(x1, x2, system, closed_loop_f_numpy):
         f_values = system.f_numpy_vectorized(input_array).T 
         # print(f_values.shape)
     else: 
-        # For non-autonomous systems, ensure closed_loop_f_numpy is provided
+        # # For non-autonomous systems, ensure closed_loop_f_numpy is provided
         if closed_loop_f_numpy is None:
-            raise ValueError("The system is not autonomous, "
-                             "but a closed-loop vector field is not given.")
+            # raise ValueError("The system is not autonomous, "
+            #                  "but a closed-loop vector field is not given.")
+            closed_loop_f_numpy = system.closed_loop_f_numpy
         f_values = closed_loop_f_numpy(input_array).T
     f_values = np.array(f_values)[:2]  # Only taking first two dimensions
     # print("f_values: ", f_values.shape)
@@ -178,16 +181,29 @@ def plot_lie_derivative(system, net, x_tensor, x1, x2, ax):
                     label="Lie Derivative")
 
 
+def plot_obstacles(ax, obstacles):
+    for obstacle in obstacles:
+        if obstacle['type'] == 'rectangle':
+            center = obstacle['center']
+            width = obstacle['width']
+            height = obstacle['height']
+            lower_left_corner = (center[0] - width / 2, center[1] - height / 2)
+            rect = Rectangle(lower_left_corner, width, height, color='grey', 
+                             alpha=0.7)
+            ax.add_patch(rect)
+        elif obstacle['type'] == 'circle':
+            center = obstacle['center']
+            radius = obstacle['radius']
+            circle = Circle(center, radius, color='grey', alpha=0.7)
+            ax.add_patch(circle)
+
+
 def plot_V(system, net=None, model_path=None, V_list=None, c_lists=None, 
            c1_V=None, c2_V=None, c1_P=None, c2_P=None, 
            phase_portrait=None, elm_model=None, lie_derivative=None, 
            plot_trajectories=None, n_trajectories=50, plot_cost=None,
            u_func=None, Q=None, R=None, closed_loop_f_numpy=None,
-           dim1=1, dim2=2):
-    if dim1 is None:
-        dim1 = 1
-    if dim2 is None:
-        dim2 = 2
+           obstacles=None):
     domain = system.domain
     d = len(system.symbolic_vars)
 
@@ -256,16 +272,6 @@ def plot_V(system, net=None, model_path=None, V_list=None, c_lists=None,
         input_array = np.vstack(
             [x1.ravel(), x2.ravel()] + [x_dim.ravel() for x_dim in x_dims]
         ).T
-
-        # # Adjust domain for specified dimensions
-        # x1_range = np.linspace(*domain[dim1-1], 200)
-        # x2_range = np.linspace(*domain[dim2-1], 200)
-        # x1, x2 = np.meshgrid(x1_range, x2_range)
-
-        # # Adjust input array for specified dimensions
-        # input_array = np.zeros((x1.size, d))
-        # input_array[:, dim1-1] = x1.ravel()
-        # input_array[:, dim2-2] = x2.ravel()
 
         if system.P is not None:
             P = system.P
@@ -339,6 +345,9 @@ def plot_V(system, net=None, model_path=None, V_list=None, c_lists=None,
         ax2.set_title('Level sets')
     lyznet.tok()    
 
+    if obstacles is not None:
+        plot_obstacles(ax2, obstacles)
+
     if plot_trajectories is not None:
         simulate_trajectories(system, model_path, 
                               closed_loop_f_numpy=closed_loop_f_numpy)
@@ -352,4 +361,5 @@ def plot_V(system, net=None, model_path=None, V_list=None, c_lists=None,
     if not os.path.exists('results'):
         os.makedirs('results')
     plt.savefig(f'{model_path}.pdf', format='pdf', dpi=300)
+    plt.close(fig)
     # plt.show()
