@@ -1,0 +1,48 @@
+System dynamics: x' =  [-x2, x1 - x2*(3.0 - 3.0*x1**2)]
+Domain:  [[-3.0, 3.0], [-7.0, 7.0]]
+__________________________________________________
+Verifying local stability using quadratic Lyapunov function:
+x^TPx =  ( - (x1 * x2) + 1.83333 * pow(x1, 2) + 0.333333 * pow(x2, 2))
+Quadratic Lyapunov function can't verify global stability.
+Verifying local stability...
+Largest level set x^T*P*x <= 0.07637590169906616 verified by linearization.
+Time taken for verification: 0.11047911643981934 seconds.
+
+__________________________________________________
+Verifying ROA using quadratic Lyapunov function:
+x^TPx =  ( - (x1 * x2) + 1.83333 * pow(x1, 2) + 0.333333 * pow(x2, 2))
+Largest level set x^T*P*x <= 1.258087158203125 verified by reach & stay.
+Time taken for verification: 0.26589107513427734 seconds.
+
+__________________________________________________
+Generating training data from numerical integration:
+Data exists. Loading training data...
+__________________________________________________
+Learning neural Lyapunov function:
+Training model...
+Epoch 1 completed. Average epoch loss: 0.12558. Max epoch loss: 8.5609
+Epoch 2 completed. Average epoch loss: 0.030488. Max epoch loss: 0.078414
+Epoch 3 completed. Average epoch loss: 0.018909. Max epoch loss: 0.055858
+Epoch 4 completed. Average epoch loss: 0.014114. Max epoch loss: 0.043144
+Epoch 5 completed. Average epoch loss: 0.011125. Max epoch loss: 0.035379
+Epoch 6 completed. Average epoch loss: 0.0092583. Max epoch loss: 0.04248
+Epoch 7 completed. Average epoch loss: 0.0080943. Max epoch loss: 0.034409
+Epoch 8 completed. Average epoch loss: 0.0073094. Max epoch loss: 0.025124
+Epoch 9 completed. Average epoch loss: 0.006731. Max epoch loss: 0.028858
+Epoch 10 completed. Average epoch loss: 0.0062451. Max epoch loss: 0.035034
+Epoch 11 completed. Average epoch loss: 0.0058748. Max epoch loss: 0.022609
+Epoch 12 completed. Average epoch loss: 0.0055287. Max epoch loss: 0.027214
+Epoch 13 completed. Average epoch loss: 0.0053155. Max epoch loss: 0.025057
+Epoch 14 completed. Average epoch loss: 0.0050632. Max epoch loss: 0.061494
+Epoch 15 completed. Average epoch loss: 0.0048745. Max epoch loss: 0.039734
+Epoch 16 completed. Average epoch loss: 0.0047886. Max epoch loss: 0.046302
+Epoch 17 completed. Average epoch loss: 0.0046303. Max epoch loss: 0.021762
+Epoch 18 completed. Average epoch loss: 0.0045702. Max epoch loss: 0.033897
+Epoch 19 completed. Average epoch loss: 0.004495. Max epoch loss: 0.032974
+Epoch 20 completed. Average epoch loss: 0.0044011. Max epoch loss: 0.032897
+Total training time: 957.22 seconds.
+Model trained: results/ex1b_van_der_pol_mu_3.0.py_loss=Zubov_N=300000_epoch=20_layer=2_width=30_lr=0.001_data=3000.pt
+__________________________________________________
+Verifying SOS Lyapunov function:
+V =  ( - 3.45171e-09 * x1 + 1.18207e-09 * x2 - 0.443121 * (x1 * x2) - 1.96231e-09 * (x1 * pow(x2, 2)) - 7.15465e-05 * (x1 * pow(x2, 3)) + 2.1364e-09 * (x1 * pow(x2, 4)) - 0.00770278 * (x1 * pow(x2, 5)) - 1.76558e-09 * (pow(x1, 2) * x2) + 0.113707 * (pow(x1, 2) * pow(x2, 2)) - 3.85499e-09 * (pow(x1, 2) * pow(x2, 3)) + 0.0191264 * (pow(x1, 2) * pow(x2, 4)) - 0.0827926 * (pow(x1, 3) * x2) + 1.78627e-09 * (pow(x1, 3) * pow(x2, 2)) - 0.0243141 * (pow(x1, 3) * pow(x2, 3)) + 4.71809e-10 * (pow(x1, 4) * x2) + 0.000645556 * (pow(x1, 4) * pow(x2, 2)) + 0.065916 * (pow(x1, 5) * x2) + 0.724167 * pow(x1, 2) + 2.66977e-09 * pow(x1, 3) - 0.258471 * pow(x1, 4) - 7.06729e-10 * pow(x1, 5) + 0.0421691 * pow(x1, 6) + 0.100536 * pow(x2, 2) + 2.46446e-09 * pow(x2, 3) - 0.00868755 * pow(x2, 4) - 6.48147e-10 * pow(x2, 5) + 0.00153689 * pow(x2, 6))
+Verified V<=0.1875 is contained in x^TPx<=1.258087158203125.

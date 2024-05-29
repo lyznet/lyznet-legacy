@@ -1,0 +1,76 @@
+System dynamics: x' =  [x2, -0.5*x2 - sin(x1 + 1.0471975511966) + 0.866025403784439]
+Domain:  [[-2.0, 3.0], [-3.0, 1.5]]
+__________________________________________________
+Verifying local stability using quadratic Lyapunov function:
+x^TPx =  (2 * (x1 * x2) + 2 * pow(x1, 2) + 3 * pow(x2, 2))
+Quadratic Lyapunov function can't verify global stability.
+Verifying local stability...
+Largest level set x^T*P*x <= 0.05083531141281128 verified by linearization.
+Time taken for verification: 0.08588099479675293 seconds.
+
+__________________________________________________
+Verifying ROA using quadratic Lyapunov function:
+x^TPx =  (2 * (x1 * x2) + 2 * pow(x1, 2) + 3 * pow(x2, 2))
+Largest level set x^T*P*x <= 1.0403633117675781 verified by reach & stay.
+Time taken for verification: 0.18164706230163574 seconds.
+
+__________________________________________________
+Generating training data from numerical integration:
+Generating new training data...
+Saving training data...
+Time taken for generating data: 56.15140104293823 seconds.
+
+__________________________________________________
+Learning neural Lyapunov function:
+Training model...
+Epoch 1 completed. Average epoch loss: 0.010742. Max epoch loss: 0.73535
+Epoch 2 completed. Average epoch loss: 0.0017323. Max epoch loss: 0.0034452
+Epoch 3 completed. Average epoch loss: 0.0012261. Max epoch loss: 0.0028605
+Epoch 4 completed. Average epoch loss: 0.00098105. Max epoch loss: 0.0029372
+Epoch 5 completed. Average epoch loss: 0.00081469. Max epoch loss: 0.0025381
+Epoch 6 completed. Average epoch loss: 0.00068607. Max epoch loss: 0.0020219
+Epoch 7 completed. Average epoch loss: 0.00060974. Max epoch loss: 0.0044433
+Epoch 8 completed. Average epoch loss: 0.00055408. Max epoch loss: 0.0043218
+Epoch 9 completed. Average epoch loss: 0.00051937. Max epoch loss: 0.0050638
+Epoch 10 completed. Average epoch loss: 0.00048696. Max epoch loss: 0.0042228
+Epoch 11 completed. Average epoch loss: 0.00045207. Max epoch loss: 0.0034566
+Epoch 12 completed. Average epoch loss: 0.00043579. Max epoch loss: 0.0062928
+Epoch 13 completed. Average epoch loss: 0.00040894. Max epoch loss: 0.0034339
+Epoch 14 completed. Average epoch loss: 0.0003892. Max epoch loss: 0.0058466
+Epoch 15 completed. Average epoch loss: 0.00037072. Max epoch loss: 0.0053152
+Epoch 16 completed. Average epoch loss: 0.00035844. Max epoch loss: 0.0044305
+Epoch 17 completed. Average epoch loss: 0.00034771. Max epoch loss: 0.0052767
+Epoch 18 completed. Average epoch loss: 0.00032967. Max epoch loss: 0.0031348
+Epoch 19 completed. Average epoch loss: 0.0003209. Max epoch loss: 0.0029686
+Epoch 20 completed. Average epoch loss: 0.00031121. Max epoch loss: 0.0030029
+Total training time: 480.25 seconds.
+Model trained: results/ex2_two_machine_power_tanh_loss=Zubov_N=300000_epoch=20_layer=2_width=30_lr=0.001_data=3000.pt
+__________________________________________________
+Verifying neural Lyapunov function:
+Verified V<=0.078125 is contained in x^TPx<=1.0403633117675781.
+Verified V<=0.7421875 will reach V<=0.078125 and hence x^TPx<=1.0403633117675781.
+Time taken for verifying Lyapunov function of ex2_two_machine_power_tanh: 4993.84334897995 seconds.
+
+__________________________________________________
+Verifying SOS Lyapunov function:
+V =  ( - 2.92715e-06 * x1 + 3.57113e-05 * x2 + 0.383702 * (x1 * x2) + 1.24138 * (x1 * pow(x2, 2)) + 0.937248 * (x1 * pow(x2, 3)) + 1.35209 * (x1 * pow(x2, 4)) - 2.66463 * (x1 * pow(x2, 5)) + 1.30361 * (pow(x1, 2) * x2) + 5.2694 * (pow(x1, 2) * pow(x2, 2)) - 9.40986 * (pow(x1, 2) * pow(x2, 3)) + 9.61729 * (pow(x1, 2) * pow(x2, 4)) + 3.43975 * (pow(x1, 3) * x2) - 6.42685 * (pow(x1, 3) * pow(x2, 2)) + 5.2509 * (pow(x1, 3) * pow(x2, 3)) + 0.813029 * (pow(x1, 4) * x2) + 0.502922 * (pow(x1, 4) * pow(x2, 2)) - 2.65909 * (pow(x1, 5) * x2) + 0.224015 * pow(x1, 2) + 0.239486 * pow(x1, 3) + 1.61831 * pow(x1, 4) - 2.11898 * pow(x1, 5) + 1.20704 * pow(x1, 6) + 0.647698 * pow(x2, 2) + 1.4535 * pow(x2, 3) + 1.70048 * pow(x2, 4) - 4.16795 * pow(x2, 5) + 2.91229 * pow(x2, 6))
+Verified V<=0.1171875 is contained in x^TPx<=1.0403633117675781.
+Verified V<=1 will reach V<=0.1171875 and hence x^TPx<=1.0403633117675781.
+Time taken for verifying Lyapunov function of ex2_two_machine_power_tanh: 1.9057559967041016 seconds.
+
+__________________________________________________
+Generating training data from numerical integration:
+Generating new training data...
+Saving training data...
+Time taken for generating data: 1531.0910139083862 seconds.
+
+__________________________________________________
+Testing volume of sublevel set of neural Lyapunov function...
+The size of data is 90000
+The size of ROA (approximated by data) is 39760
+The approximate volume ratio of verified ROA is 82.52%
+__________________________________________________
+Testing volume of sublevel set of SOS Lyapunov function...
+The size of data is 90000
+The size of ROA (approximated by data) is 39760
+The approximate volume ratio of verified ROA is 18.53%
