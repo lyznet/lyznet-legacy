@@ -212,20 +212,40 @@ def extract_sympy_Net(net, sympy_vars=None):
 
 def matrix_multiply_dreal(A, B):
     # Ensure A's columns match B's rows
+    # Use with caution, some weird bugs exist with dReal (2024/06/02)
     if len(A[0]) != len(B):
         raise ValueError("Matrix dimensions do not match for multiplication.")
     
     # Initialize the result matrix with zeros (dreal expressions)
     result_dreal = [[dreal.Expression(0) for _ in range(len(B[0]))] 
                     for _ in range(len(A))]
-    
+
     # Perform the multiplication
     for i in range(len(A)):
         for j in range(len(B[0])):
             for k in range(len(A[0])):
                 result_dreal[i][j] += A[i][k] * B[k][j]
-    
+
     return result_dreal
+
+
+def compute_determinant_dreal(matrix):
+    if len(matrix) == 1:
+        return matrix[0][0]
+    
+    # Base case for 2x2 matrix
+    if len(matrix) == 2:
+        return matrix[0][0] * matrix[1][1] - matrix[0][1] * matrix[1][0]
+    
+    # Recursive case for nxn matrix
+    det = dreal.Expression(0)
+    for c in range(len(matrix)):
+        sub_matrix = [[matrix[r][cc] for cc in range(len(matrix)) if cc != c] 
+                       for r in range(1, len(matrix))]
+        sign = (-1) ** c
+        det += sign * matrix[0][c] * compute_determinant(sub_matrix)
+    
+    return det
 
 
 def generate_NN_perturbation_dReal_to_Sympy(W_np, beta_np, symbolic_vars):

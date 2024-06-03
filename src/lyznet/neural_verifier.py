@@ -23,6 +23,23 @@ def extract_dreal_Net(model, x):
     return V_net
 
 
+def extract_dreal_CMNet(model, x):
+    layers = len(model.layers) 
+    weights = [layer.weight.data.cpu().numpy() for layer in model.layers]
+    biases = [layer.bias.data.cpu().numpy() for layer in model.layers]
+
+    final_layer_weight = model.final_layer.weight.data.cpu().numpy()
+    final_layer_bias = model.final_layer.bias.data.cpu().numpy()
+
+    h = x
+    for i in range(layers):
+        z = np.dot(h, weights[i].T) + biases[i]
+        h = [dreal.tanh(z[j]) for j in range(len(weights[i]))]
+    
+    CM_net = (np.dot(h, final_layer_weight.T) + final_layer_bias)
+    return CM_net
+
+
 def extract_dreal_UNet(model, x):
     layers = len(model.layers) 
     weights = [layer.weight.data.cpu().numpy() for layer in model.layers]
@@ -112,6 +129,111 @@ def extract_dreal_SimpleNet(model, x):
     
     final_output = sum([h_i * h_i for h_i in h])    
     return final_output
+
+
+def neural_CM_verifier(system, model, V_net=None, c2_V=None, 
+                       tol=1e-4, number_of_jobs=32):
+    print('_' * 50)
+    print("Verifying neural contraction metric:")
+    config = lyznet.utils.config_dReal(number_of_jobs=number_of_jobs, tol=tol)
+    xlim = system.domain
+    # xlim = [[-0.4, 0.4], [-0.4, 0.4]]
+
+    # Create dReal variables based on the number of symbolic variables
+    x = [dreal.Variable(f"x{i}") 
+         for i in range(1, len(system.symbolic_vars) + 1)]
+
+    V_learn = extract_dreal_Net(V_net, x)
+    if V_net is not None and c2_V is not None: 
+        x_bound = lyznet.utils.get_bound(x, xlim, V_learn, c2_V=c2_V)
+    else: 
+        x_bound = lyznet.utils.get_x_bound(x, xlim)
+
+    f = [
+        lyznet.utils.sympy_to_dreal(
+            expr, dict(zip(system.symbolic_vars, x))
+            )
+        for expr in system.symbolic_f
+        ]
+    CM_learn = extract_dreal_CMNet(model, x)
+    # print("CM = ", CM_learn[0].Expand())
+
+    d = len(system.symbolic_vars)
+    M = [[dreal.Expression(0) for _ in range(d)] for _ in range(d)]
+
+    k = 0
+    for i in range(d):
+        for j in range(i, d):
+            M[i][j] = CM_learn[k]
+            M[j][i] = CM_learn[k]  # Fill in symmetric terms
+            k += 1
+
+    print("Verifying positive definiteness...")
+    constraints = []
+    for n in range(1, d + 1):
+        sub_matrix = [[M[i][j] for j in range(n)] for i in range(n)]
+        det_sub_matrix = lyznet.utils.compute_determinant_dreal(sub_matrix)
+        constraints.append(det_sub_matrix >= tol)
+
+    positive_definiteness = dreal.And(*constraints)
+    condition = dreal.logical_imply(x_bound, positive_definiteness)    
+    start_time = time.time()
+    result = dreal.CheckSatisfiability(
+        dreal.logical_not(condition), config
+        )
+    if result is None:
+        print("Positive definiteness verified!")
+    else:
+        print(result)
+        print("Positive definiteness cannot be verified!")
+    end_time = time.time()
+    print(f"Time taken for verifying positive definiteness: " 
+          f"{end_time - start_time} seconds.\n")
+
+    print("Verifying contraction...")
+    Df_x = [[fi.Differentiate(xi) for xi in x] for fi in f]
+    Df_x_T = list(map(list, zip(*Df_x)))  # transpose of Df_x
+
+    M_dot = [[dreal.Expression(0) for _ in range(d)] for _ in range(d)]
+
+    for i in range(d):
+        for j in range(d):
+            lie_derivative_of_Mij = dreal.Expression(0)
+            for k in range(len(x)):
+                lie_derivative_of_Mij += f[k] * M[i][j].Differentiate(x[k])
+            M_dot[i][j] = lie_derivative_of_Mij
+
+    # print("M: ", M)
+
+    M_prod1 = lyznet.utils.matrix_multiply_dreal(Df_x_T, M) 
+    M_prod2 = list(map(list, zip(*M_prod1))) 
+    # The following is supposed to be equivalent but some weird bugs exist with dReal
+    # M_prod2 = lyznet.utils.matrix_multiply_dreal(M, Df_x)
+
+    CM_derivative = [[M_prod1[i][j] + M_prod2[i][j] + M_dot[i][j] 
+                      for j in range(d)] for i in range(d)]
+
+    # verifying negative definiteness of CM_derivative
+    constraints = []
+    for n in range(1, d + 1):
+        sub_matrix = [[-CM_derivative[i][j] for j in range(n)] for i in range(n)]
+        det_sub_matrix = lyznet.utils.compute_determinant_dreal(sub_matrix)
+        constraints.append(det_sub_matrix >= tol)
+
+    negative_definiteness = dreal.And(*constraints)
+    condition = dreal.logical_imply(x_bound, negative_definiteness)    
+    start_time = time.time()
+    result = dreal.CheckSatisfiability(
+        dreal.logical_not(condition), config
+        )
+    if result is None:
+        print("Negative definiteness verified!")
+    else:
+        print("Negative definiteness cannot be verified! Counterexample found: ")
+        print(result)
+    end_time = time.time()
+    print(f"Time taken for verifying negative definiteness: " 
+          f"{end_time - start_time} seconds.\n")
 
 
 def neural_verifier(system, model, c2_P=None, c1_V=0.1, c2_V=1, 

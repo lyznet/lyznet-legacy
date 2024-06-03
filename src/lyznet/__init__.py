@@ -31,3 +31,4 @@ from .neural_pi import get_closed_loop_f_expr
 from .neural_pi import get_closed_loop_f_numpy
 from .z3_verifier import z3_global_quadratic_verifier
 from .neural_verifier import extract_dreal_UNet
+from .neural_verifier import neural_CM_verifier
