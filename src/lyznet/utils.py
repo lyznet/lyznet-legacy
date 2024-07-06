@@ -6,6 +6,7 @@ import random
 import lyznet
 import time 
 import sys
+import os
 from z3 import *
 
 
@@ -80,6 +81,7 @@ def lambdify_matrix_torch(M, syms, xs):
 
 
 def set_random_seed(seed=123):
+    os.environ["CUBLAS_WORKSPACE_CONFIG"] = ":4096:8"
     torch.manual_seed(seed)
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(seed)
@@ -88,6 +90,12 @@ def set_random_seed(seed=123):
     torch.use_deterministic_algorithms(True)
     torch.backends.cudnn.deterministic = True
     torch.backends.cudnn.benchmark = False
+
+
+def check_cuda():
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    print(f"Using device: {device}")
+    return device
 
 
 def bisection_glb(Check_bound, low, high, accuracy=1e-4):
@@ -212,20 +220,40 @@ def extract_sympy_Net(net, sympy_vars=None):
 
 def matrix_multiply_dreal(A, B):
     # Ensure A's columns match B's rows
+    # Use with caution, some weird bugs exist with dReal (2024/06/02)
     if len(A[0]) != len(B):
         raise ValueError("Matrix dimensions do not match for multiplication.")
     
     # Initialize the result matrix with zeros (dreal expressions)
     result_dreal = [[dreal.Expression(0) for _ in range(len(B[0]))] 
                     for _ in range(len(A))]
-    
+
     # Perform the multiplication
     for i in range(len(A)):
         for j in range(len(B[0])):
             for k in range(len(A[0])):
                 result_dreal[i][j] += A[i][k] * B[k][j]
-    
+
     return result_dreal
+
+
+def compute_determinant_dreal(matrix):
+    if len(matrix) == 1:
+        return matrix[0][0]
+    
+    # Base case for 2x2 matrix
+    if len(matrix) == 2:
+        return matrix[0][0] * matrix[1][1] - matrix[0][1] * matrix[1][0]
+    
+    # Recursive case for nxn matrix
+    det = dreal.Expression(0)
+    for c in range(len(matrix)):
+        sub_matrix = [[matrix[r][cc] for cc in range(len(matrix)) if cc != c] 
+                       for r in range(1, len(matrix))]
+        sign = (-1) ** c
+        det += sign * matrix[0][c] * compute_determinant(sub_matrix)
+    
+    return det
 
 
 def generate_NN_perturbation_dReal_to_Sympy(W_np, beta_np, symbolic_vars):
@@ -493,13 +521,13 @@ def dreal_to_z3(dreal_expr, z3_variables):
     return z3_expr
 
 
-def compute_jacobian_np_dreal(symbolic_f, symbolic_vars):
+def compute_jacobian_np_dreal(symbolic_f, symbolic_vars, point):
     dreal_vars = [dreal.Variable(str(v)) for v in symbolic_vars]
     dreal_f = [sympy_to_dreal(f, dict(zip(symbolic_vars, dreal_vars))) 
                for f in symbolic_f]
     jacobian_dreal = [[func.Differentiate(var) for var in dreal_vars] 
                       for func in dreal_f]
-    substitution_dict = {var: 0 for var in dreal_vars}
+    substitution_dict = {var: val for var, val in zip(dreal_vars, point)}
     evaluated_jacobian = [[element.Substitute(substitution_dict).Evaluate() 
                           for element in row] for row in jacobian_dreal]
     return numpy.array(evaluated_jacobian)

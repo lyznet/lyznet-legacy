@@ -6,7 +6,11 @@ import torch.nn as nn
 from tqdm import tqdm
 import numpy as np
 
-device = 'cuda' if torch.cuda.is_available() else 'cpu'
+import lyznet
+
+# Check if CUDA is available
+device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+# print(f"Using device: {device}")
 
 
 class Net(nn.Module):
@@ -29,6 +33,24 @@ class Net(nn.Module):
 class UNet(nn.Module):
     def __init__(self, num_inputs, num_layers, width, num_outputs):
         super(UNet, self).__init__()
+        self.layers = nn.ModuleList()
+        self.layers.append(nn.Linear(num_inputs, width))
+        for _ in range(num_layers - 1):
+            self.layers.append(nn.Linear(width, width))
+        # Use num_outputs in the final layer
+        self.final_layer = nn.Linear(width, num_outputs)
+
+    def forward(self, x):
+        for layer in self.layers:
+            x = layer(x)
+            x = torch.tanh(x)   
+        x = self.final_layer(x)
+        return x
+
+
+class CMNet(nn.Module):
+    def __init__(self, num_inputs, num_layers, width, num_outputs):
+        super(CMNet, self).__init__()
         self.layers = nn.ModuleList()
         self.layers.append(nn.Linear(num_inputs, width))
         for _ in range(num_layers - 1):
@@ -418,6 +440,138 @@ def Homo_Lyapunov_loss(x, net, system, mu=1e-2):
     return loss
 
 
+# def default_Q(x):
+#     # Default Q function: Q(x)=I
+#     return (x**2).sum(dim=1)
+
+
+def compute_jacobian(f, x):
+    # x is a tensor of shape (N, d)
+    # Jacobian will be of shape (N, d, d)
+    x = x.requires_grad_(True)
+    y = f(x)
+
+    jacobian = []
+    for i in range(y.shape[1]):
+        grads = torch.autograd.grad(outputs=y[:, i], inputs=x, 
+                                    grad_outputs=torch.ones_like(y[:, i]),
+                                    create_graph=True, retain_graph=True, 
+                                    only_inputs=True)[0]
+        jacobian.append(grads)
+
+    jacobian = torch.stack(jacobian, dim=2).transpose(1, 2)  # (N, d, d)
+    return jacobian
+
+
+def Contraction_EP_loss(x, net, system, f_torch, V_net, c2_V, mu=1.0):
+    # Learning a neural contraction metric for an EP on a region of attraction
+    # by solving the matrix PDI Df(x).T*M(x) + M(x)*Df(x) + DM(x)*f(x) <= - Q(x)
+    # Only data points within a verified ROA {x: V_net(x)<=c2_V} are used 
+    x.requires_grad = True
+
+    # Mask the data if an invariant level set {x: V_net(x)<=c2_V}  is given
+    if V_net is not None and c2_V is not None:
+        mask = V_net(x).squeeze() <= c2_V    
+        x = x[mask]
+
+    batch_size = x.size(0)
+    d = x.size(1)
+
+    if x.size(0) == 0:  # If no data points satisfy the condition, return zero loss
+        return torch.tensor(0.0, device=x.device, requires_grad=True)
+
+    M_net = net(x)
+
+    M = torch.zeros(batch_size, d, d, device=x.device)
+    indices = torch.triu_indices(d, d)
+    M[:, indices[0], indices[1]] = M_net
+    M = M + M.transpose(1, 2)
+    M = M - torch.diag_embed(M.diagonal(dim1=1, dim2=2) / 2)
+
+    f_tensor = f_torch(x)
+    Df_x = compute_jacobian(f_torch, x)
+
+    M_dot = torch.zeros_like(M)
+    for i in range(d):
+        for j in range(d):
+            V = M[:, i, j]
+            Mij_grad = torch.autograd.grad(V.sum(), x, create_graph=True)[0]
+            Mij_dot = (Mij_grad * f_tensor).sum(dim=1)
+            M_dot[:, i, j] = Mij_dot
+
+    # Compute the loss term
+    Df_x_T_M = torch.einsum('bji,bjk->bik', Df_x, M)
+    M_Df_x = torch.einsum('bij,bjk->bik', M, Df_x)
+
+    # Calculate the residual
+    Q_x = mu * torch.eye(d, device=x.device).unsqueeze(0).expand(batch_size, -1, -1)
+    residual = Df_x_T_M + M_Df_x + M_dot + Q_x
+
+    # Ensure M(x) - Q(x) is positive definite
+    M_minus_Q = M - Q_x
+    M_minus_Q = M 
+    eigenvalues_M_minus_Q = torch.linalg.eigvalsh(M_minus_Q)
+    positive_definite_penalty = torch.relu(-eigenvalues_M_minus_Q).pow(2).mean()
+
+    # Ensure residual is negative definite
+    eigenvalues_residual = torch.linalg.eigvalsh(residual)
+    negative_definite_penalty = torch.relu(eigenvalues_residual).pow(2).mean()
+
+    # Combine loss components
+    loss = positive_definite_penalty + negative_definite_penalty
+    return loss
+    
+
+def Contraction_EP_PDE_loss(x, net, system, f_torch, V_net, c2_V, mu=1.0):
+    # Learning a neural contraction metric for an EP on a region of attraction
+    # by solving the matrix PDE Df(x).T*M(x) + M(x)*Df(x) + DM(x)*f(x) = - Q(x)
+    # Only data points within a verified ROA {x: V_net(x)<=c2_V} are used 
+    x.requires_grad = True
+
+    # Mask the data if an invariant level set {x: V_net(x)<=c2_V}  is given
+    if V_net is not None and c2_V is not None:
+        mask = V_net(x).squeeze() <= c2_V    
+        x = x[mask]
+
+    batch_size = x.size(0)
+    d = x.size(1)
+
+    if x.size(0) == 0:  # If no data points satisfy the condition, return zero loss
+        return torch.tensor(0.0, device=x.device, requires_grad=True)
+
+    M_net = net(x)
+
+    M = torch.zeros(batch_size, d, d, device=x.device)
+    indices = torch.triu_indices(d, d)
+    M[:, indices[0], indices[1]] = M_net
+    M = M + M.transpose(1, 2)
+    M = M - torch.diag_embed(M.diagonal(dim1=1, dim2=2) / 2)
+
+    f_tensor = f_torch(x)
+    Df_x = compute_jacobian(f_torch, x)
+
+    M_dot = torch.zeros_like(M)
+    for i in range(d):
+        for j in range(d):
+            V = M[:, i, j]
+            Mij_grad = torch.autograd.grad(V.sum(), x, create_graph=True)[0]
+            Mij_dot = (Mij_grad * f_tensor).sum(dim=1)
+            M_dot[:, i, j] = Mij_dot
+
+    # Compute the loss term
+    Df_x_T_M = torch.einsum('bji,bjk->bik', Df_x, M)
+    M_Df_x = torch.einsum('bij,bjk->bik', M, Df_x)
+
+    # Calculate the residual
+    Q_x = mu * torch.eye(d, device=x.device).unsqueeze(0).expand(batch_size, -1, -1)
+    residual = Df_x_T_M + M_Df_x + M_dot + Q_x
+
+    # Compute the mean squared loss
+    loss = (residual ** 2).mean()
+
+    return loss
+
+
 def sample_boundary_points(batch_size, domain, device):
     dim = len(domain)
     boundary_x = []
@@ -698,12 +852,12 @@ def HJB_loss(x, net, system, omega=None, u_func=None,
 
 def loss_function_selector(loss_mode, net, x, system, data_tensor, 
                            v_max, transform, omega, u_func, f_torch, g_torch, 
-                           R_inv, K, V_clf):
+                           R_inv, K, V_clf, V_net, c2_V):
     if loss_mode == 'Zubov':
         loss = Zubov_loss(x, net, system, v_max=v_max, transform=transform)
         if data_tensor is not None:
             data_loss = torch.mean(
-                (net(data_tensor[0]).squeeze() - data_tensor[1])**2
+                (net(data_tensor[0]) - data_tensor[1])**2
                 )
             loss += data_loss
             
@@ -729,10 +883,21 @@ def loss_function_selector(loss_mode, net, x, system, data_tensor,
     elif loss_mode == 'Sontag_Controller':
         loss = Sontag_controller_loss(x, net, system, f_torch, g_torch, V_clf)
 
+    elif loss_mode == 'Contraction_EP': 
+        loss = Contraction_EP_loss(x, net, system, f_torch, V_net, c2_V)
+
+    elif loss_mode == 'Contraction_EP_PDE': 
+        loss = Contraction_EP_PDE_loss(x, net, system, f_torch, V_net, c2_V)
+        if data_tensor is not None:
+            data_loss = torch.mean(
+                (net(data_tensor[0]) - data_tensor[1])**2
+                )
+            loss = loss + data_loss
+
     elif loss_mode == 'Data':
         if data_tensor is not None:
             loss = torch.mean(
-                (net(data_tensor[0]).squeeze() - data_tensor[1])**2
+                (net(data_tensor[0]) - data_tensor[1])**2
                 )
         else:
             raise ValueError("No data provided for 'Data' loss mode.")
@@ -763,7 +928,7 @@ def generate_model_path(system, data, N, max_epoch,
 
 def training_loop(system, net, x_train, optimizer, data_tensor, max_epoch, 
                   batch_size, loss_mode, v_max, transform, omega, u_func,
-                  f_torch, g_torch, R_inv, K, V_clf):
+                  f_torch, g_torch, R_inv, K, V_clf, V_net, c2_V):
     num_samples = x_train.shape[0]
     num_batches = num_samples // batch_size
 
@@ -791,7 +956,8 @@ def training_loop(system, net, x_train, optimizer, data_tensor, max_epoch,
             loss = loss_function_selector(loss_mode, net, x_batch, 
                                           system, data_tensor, 
                                           v_max, transform, omega, u_func,
-                                          f_torch, g_torch, R_inv, K, V_clf)
+                                          f_torch, g_torch, R_inv, K, V_clf,
+                                          V_net, c2_V)
 
             optimizer.zero_grad()
             loss.backward()
@@ -818,7 +984,9 @@ def neural_learner(system, data=None, loss_mode='Zubov', layer=3, width=10,
                    lr=0.01, overwrite=False, transform=None, v_max=200, 
                    net_type=None, omega=default_omega, u_func=None,
                    f_torch=None, g_torch=None, R_inv=None, K=None,
-                   initial_net=None, homo_deg=None, V_clf=None): 
+                   initial_net=None, homo_deg=None, V_clf=None, 
+                   V_net=None, c2_V=None): 
+    
     domain = system.domain
     d = len(system.symbolic_vars)
 
@@ -843,6 +1011,9 @@ def neural_learner(system, data=None, loss_mode='Zubov', layer=3, width=10,
     elif loss_mode == "Sontag_Controller":
         k = system.symbolic_g.shape[1]
         net = UNet(d, layer, width, k).to(device)
+    elif loss_mode == "Contraction_EP" or loss_mode == "Contraction_EP_PDE":
+        n = len(system.symbolic_f)
+        net = CMNet(d, layer, width, int(n*(n+1)/2)).to(device)    
     else: 
         net = Net(d, layer, width).to(device)
 
@@ -850,13 +1021,34 @@ def neural_learner(system, data=None, loss_mode='Zubov', layer=3, width=10,
                                      layer, width, lr, loss_mode, net_type)
 
     print('_' * 50)
-    print("Learning neural Lyapunov function:")
+
+    if loss_mode == "Contraction_EP" or loss_mode == "Contraction_EP_PDE":
+        if V_net is not None and c2_V is not None: 
+            print(f"Learning neural contraction metric on V<={c2_V}:")        
+        else:
+            print(f"Learning neural contraction metric on domain {system.domain}:")                    
+    else:
+        print("Learning neural Lyapunov function:")
+
+    lyznet.utils.check_cuda()
 
     if not overwrite and os.path.isfile(model_path):
         print("Model exists. Loading model...")
         net = torch.load(model_path, map_location=device)
         print(f"Model loaded: {model_path}")
         return net, model_path
+
+    print(f"Model is on device: {next(net.parameters()).device}")
+
+    # print model info
+    print("Network depth: ", layer)
+    print("Network width: ", width)
+    print("Loss mode: ", loss_mode)
+    print("Epochs to train: ", max_epoch)
+    print("Learning rate: ", lr)
+    print("Number of collocation points: ", num_colloc_pts)
+    print("Batch size: ", batch_size)
+    print("Data used:", len(data) if data is not None else "None")
 
     print("Training model...")
     optimizer = torch.optim.Adam(net.parameters(), lr=lr)
@@ -866,7 +1058,8 @@ def neural_learner(system, data=None, loss_mode='Zubov', layer=3, width=10,
     x_train = x_train * (ranges[:, 1] - ranges[:, 0]) + ranges[:, 0]
 
     if data is not None:
-        x_data, y_data = data[:, :-1], data[:, -1]
+        x_data = data[:, :d]
+        y_data = data[:, d:]        
         x_data_tensor = torch.FloatTensor(x_data).to(device)
         y_data_tensor = torch.FloatTensor(y_data).to(device)
         data_tensor = (x_data_tensor, y_data_tensor)
@@ -875,7 +1068,7 @@ def neural_learner(system, data=None, loss_mode='Zubov', layer=3, width=10,
 
     training_loop(system, net, x_train, optimizer, data_tensor, max_epoch, 
                   batch_size, loss_mode, v_max, transform, omega, u_func,
-                  f_torch, g_torch, R_inv, K, V_clf)
+                  f_torch, g_torch, R_inv, K, V_clf, V_net, c2_V)
 
     print(f"Model trained: {model_path}")
     torch.save(net, model_path)
