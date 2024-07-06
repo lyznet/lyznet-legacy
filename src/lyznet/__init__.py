@@ -4,6 +4,7 @@ from .local_verifier import local_stability_verifier
 from .local_verifier import compositional_local_stability_verifier
 from .quadratic_verifier import quadratic_reach_verifier
 from .quadratic_verifier import reach_verifier_dreal
+from .quadratic_verifier import quadratic_CM_verifier
 from .generate_data import generate_data
 from .neural_learner import neural_learner
 from .neural_verifier import neural_verifier
@@ -32,3 +33,4 @@ from .neural_pi import get_closed_loop_f_numpy
 from .z3_verifier import z3_global_quadratic_verifier
 from .neural_verifier import extract_dreal_UNet
 from .neural_verifier import neural_CM_verifier
+from .generate_data import generate_CM_data

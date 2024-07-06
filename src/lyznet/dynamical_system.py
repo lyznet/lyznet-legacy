@@ -48,12 +48,22 @@ class DynamicalSystem:
         self.P = scipy.linalg.solve_continuous_lyapunov(self.A.T, -self.Q)
         return self.P
 
-    def compute_linearization(self):
+    # def compute_linearization(self):
+    #     jacobian_np = np.array(
+    #         lyznet.utils.compute_jacobian_np_dreal(
+    #             self.symbolic_f, self.symbolic_vars
+    #             )
+    #         )
+    #     return jacobian_np
+
+    def compute_linearization(self, point=None):
+        if point is None:
+            point = [0] * len(self.symbolic_vars)
         jacobian_np = np.array(
             lyznet.utils.compute_jacobian_np_dreal(
-                self.symbolic_f, self.symbolic_vars
-                )
+                self.symbolic_f, self.symbolic_vars, point
             )
+        )
         return jacobian_np
 
 

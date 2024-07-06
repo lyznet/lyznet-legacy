@@ -134,17 +134,21 @@ def extract_dreal_SimpleNet(model, x):
 def neural_CM_verifier(system, model, V_net=None, c2_V=None, 
                        tol=1e-4, number_of_jobs=32):
     print('_' * 50)
-    print("Verifying neural contraction metric:")
+    
+    if V_net is not None and c2_V is not None: 
+        print(f"Verifying neural contraction metric on V<={c2_V}:")
+    else:
+        print(f"Verifying neural contraction metric on domain {system.domain}:")
+
     config = lyznet.utils.config_dReal(number_of_jobs=number_of_jobs, tol=tol)
     xlim = system.domain
-    # xlim = [[-0.4, 0.4], [-0.4, 0.4]]
 
     # Create dReal variables based on the number of symbolic variables
     x = [dreal.Variable(f"x{i}") 
          for i in range(1, len(system.symbolic_vars) + 1)]
 
-    V_learn = extract_dreal_Net(V_net, x)
     if V_net is not None and c2_V is not None: 
+        V_learn = extract_dreal_Net(V_net, x)
         x_bound = lyznet.utils.get_bound(x, xlim, V_learn, c2_V=c2_V)
     else: 
         x_bound = lyznet.utils.get_x_bound(x, xlim)
@@ -169,6 +173,7 @@ def neural_CM_verifier(system, model, V_net=None, c2_V=None,
             k += 1
 
     print("Verifying positive definiteness...")
+
     constraints = []
     for n in range(1, d + 1):
         sub_matrix = [[M[i][j] for j in range(n)] for i in range(n)]
@@ -234,6 +239,8 @@ def neural_CM_verifier(system, model, V_net=None, c2_V=None,
     end_time = time.time()
     print(f"Time taken for verifying negative definiteness: " 
           f"{end_time - start_time} seconds.\n")
+
+    return result
 
 
 def neural_verifier(system, model, c2_P=None, c1_V=0.1, c2_V=1, 

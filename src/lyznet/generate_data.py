@@ -117,3 +117,96 @@ def generate_data(system, n_samples=None, v_max=200,
             plt.close()
 
     return np.column_stack((x_train, y_train))
+
+
+def generate_CM_data(system, n_samples=None, overwrite=False, n_nodes=32, plot=True, Q_func=None):
+    domain = system.domain
+    d = len(domain)
+
+    X_MAX = 1e+6
+    eps = 1e-7
+    T = 100
+
+    def augmented_dynamics(t, z):
+        x = z[:d]
+        Phi_flat = z[d:d + d * d].reshape((d, d))
+        integral = z[d + d * d:].reshape((d, d))  
+
+        # print("x: ", x)
+        # print("Phi_flat: ", Phi_flat)
+        # print("integral: ", integral)
+
+        f_val = system.f_numpy(*x)
+        A = system.compute_linearization(point=x)
+        Phi = Phi_flat
+
+        # print("f_val: ", f_val.shape)
+        # print("A: ", A)
+        # print("Phi: ", Phi)
+
+        Phi_dot = A @ Phi
+        if Q_func is not None:  
+            integral_dot = Phi.T @ Q_func(x) @ Phi
+        else:
+            integral_dot = Phi.T @ Phi  
+
+        return np.concatenate([f_val.flatten(), Phi_dot.flatten(), 
+                               integral_dot.flatten()])  
+
+    def solve_ode(x0):
+        Phi0 = np.eye(d).flatten()
+        integral0 = np.zeros((d, d)).flatten()
+        z0 = np.concatenate([x0, Phi0, integral0])
+
+        # terminate if the fundamental matrix solution converged
+        def termination_criterion(t, z):
+            Phi_flat = z[d:d + d * d]
+            norm = np.linalg.norm(Phi_flat)
+            # print(f"Termination check at time {t}: norm = {norm}")
+            return norm - eps
+
+        termination_criterion.terminal = True
+        termination_criterion.direction = -1
+
+        sol = solve_ivp(augmented_dynamics, [0, T], z0, 
+                        events=termination_criterion, rtol=1e-6, atol=1e-9)
+        return sol.y[:, -1]  
+
+    def generate_train_data(x):
+        result = solve_ode(x)
+        x_data = x
+        integral_matrix = result[-d * d:].reshape((d, d))  # Only the last dxd integral value
+        y_data = integral_matrix[np.triu_indices(d)]  # Extract upper triangular elements
+        return x_data, y_data
+
+    # # Integrate a single trajectory for testing
+    # # x0 = np.full(d, -0.3)
+    # x0 = np.array([1.0, -1.0])
+    # print(f"Integrating a single trajectory starting from {x0}:")
+    # single_trajectory_result = solve_ode(x0)
+    # print("Single trajectory result:", single_trajectory_result)
+
+    if not os.path.exists('results'):
+        os.makedirs('results')
+    t_filename = f'results/{system.name}_contraction_metric_data_{n_samples}_samples.npy'
+
+    print('_' * 50)
+    print("Generating training data for neural contraction metric from numerical integration:")
+
+    if os.path.exists(t_filename) and not overwrite:
+        print("Data exists. Loading data...")
+        contraction_data = np.load(t_filename)
+    else:
+        print("Generating new data...")
+        x_train = np.array([np.random.uniform(dim[0], dim[1], n_samples) 
+                            for dim in domain]).T
+        results = Parallel(n_jobs=n_nodes)(delayed(generate_train_data)(x) 
+                                           for x in tqdm(x_train))
+        x_data = np.array([res[0] for res in results])
+        # print("x_data: ", x_data.shape)
+        y_data = np.array([res[1] for res in results])
+        # print("y_data: ", y_data.shape)
+        contraction_data = np.hstack((x_data, y_data))
+        np.save(t_filename, contraction_data)
+
+    return contraction_data
