@@ -9,6 +9,11 @@ import sys
 import os
 from z3 import *
 
+from lyznet.neural_learner import evaluate_dynamics
+from lyznet.neural_pi import get_controller_torch_from_Net
+from lyznet.neural_pi import get_controller_expr_from_Net
+from lyznet.neural_pi import get_closed_loop_f_expr
+
 
 def tik():
     global _start_time
@@ -36,15 +41,26 @@ def is_controllable(A, B):
     return numpy.linalg.matrix_rank(controllability_matrix) == n
 
 
+# def is_stabilizable(A, B):
+#     n = A.shape[0]
+#     eigenvalues, eigenvectors = numpy.linalg.eig(A)
+#     for i, val in enumerate(eigenvalues):
+#         if numpy.real(val) >= 0:
+#             eigenvector = eigenvectors[:, i].reshape(-1, 1)
+#             if numpy.linalg.matrix_rank(numpy.hstack(
+#                 (B, A @ eigenvector))
+#             ) < n:
+#                 return False
+#     return True
+
+
 def is_stabilizable(A, B):
     n = A.shape[0]
-    eigenvalues, eigenvectors = numpy.linalg.eig(A)
-    for i, val in enumerate(eigenvalues):
-        if numpy.real(val) >= 0:
-            eigenvector = eigenvectors[:, i].reshape(-1, 1)
-            if numpy.linalg.matrix_rank(numpy.hstack(
-                (B, A @ eigenvector))
-            ) < n:
+    eigenvalues = numpy.linalg.eigvals(A)
+    for val in eigenvalues:
+        if numpy.real(val) >= 0:  # For continuous-time systems
+            mat = numpy.hstack((val * numpy.eye(n) - A, B))
+            if numpy.linalg.matrix_rank(mat) < n:
                 return False
     return True
 
@@ -138,7 +154,8 @@ def sympy_to_dreal(expr, subs):
     elif expr.is_Mul:
         return sympy.prod(sympy_to_dreal(arg, subs) for arg in expr.args)
     elif expr.is_Pow:
-        return sympy_to_dreal(expr.base, subs)**int(expr.exp)
+        # return sympy_to_dreal(expr.base, subs)**int(expr.exp)
+        return sympy_to_dreal(expr.base, subs) ** sympy_to_dreal(expr.exp, subs)
     elif expr.is_Function:
         # Handle the Abs function specifically
         if expr.func.__name__ == "Abs":
@@ -163,59 +180,272 @@ def sympy_to_dreal(expr, subs):
         return dreal.Expression(expr)
 
 
-def sympy_to_z3(expr, subs):
+def sp_to_z3(expr, z3_vars):
+    expr_str = str(expr)
+    for i, z3_var in enumerate(z3_vars):
+        expr_str = expr_str.replace(f'x{i+1}', str(z3_var))
+    return eval(expr_str, {}, {'z3': z3})
+
+
+# def sympy_to_z3(expr, subs):
+#     """
+#     Convert a SymPy expression to a Z3 expression.
+
+#     Args:
+#     - expr: A SymPy expression.
+#     - subs: A dictionary mapping SymPy symbols to Z3 variables.
+#     """
+#     if expr.is_Add:
+#         return sum(sympy_to_z3(arg, subs) for arg in expr.args)
+#     elif expr.is_Mul:
+#         return sympy.prod(sympy_to_z3(arg, subs) for arg in expr.args)
+#     elif expr.is_Pow:
+#         base = sympy_to_z3(expr.base, subs)
+#         # Z3 does not support real power, only integer. Handle special cases.
+#         if expr.exp.is_Integer:
+#             return base**int(expr.exp)
+#         else:
+#             raise NotImplementedError("Z3 only supports integer exponents.")
+#     elif expr.is_Function:
+#         # Handle specific functions, like Abs, Sin, Cos, etc.
+#         if expr.func.__name__ == "Abs":
+#             return z3.Abs(sympy_to_z3(expr.args[0], subs))
+#         else:
+#             # Attempt to find a matching Z3 function
+#             func = getattr(z3, expr.func.__name__, None)
+#             if func is not None:
+#                 return func(*[sympy_to_z3(arg, subs) for arg in expr.args])
+#             else:
+#                 raise NotImplementedError(f"Function '{expr.func.__name__}' is not implemented in Z3")
+#     elif expr.is_Symbol:
+#         # Convert single symbols to Z3 variables
+#         if expr in subs:
+#             return subs[expr]
+#         else:
+#             raise ValueError(f"Symbol '{expr}' not found in subs dictionary.")
+#     elif expr.is_Number:
+#         # Convert SymPy numbers to Z3 numbers
+#         return RealVal(expr)
+#     else:
+#         # This branch is for constants and should be handled appropriately
+#         # This might need to handle more specific cases or throw an error
+#         return expr
+
+
+# def sympy_to_z3(expr, subs, func_subs=None, extra_constraints=None):
+#     """
+#     Convert a SymPy expression to a Z3 expression.
+
+#     Args:
+#     - expr: A SymPy expression.
+#     - subs: A dictionary mapping SymPy symbols to Z3 variables.
+#     - func_subs: A dictionary mapping SymPy function expressions to Z3 variables.
+#     - extra_constraints: A list to collect additional constraints (e.g., s ∈ [-1,1]).
+#     """
+#     if func_subs is None:
+#         func_subs = {}
+#     if extra_constraints is None:
+#         extra_constraints = []
+
+#     if expr.is_Add:
+#         # Filter out zero terms to avoid 0 being added unnecessarily
+#         non_zero_terms = [sympy_to_z3(arg, subs, func_subs, extra_constraints) for arg in expr.args if not arg.is_zero]
+#         if len(non_zero_terms) == 0:
+#             return z3.RealVal(0)
+#         elif len(non_zero_terms) == 1:
+#             return non_zero_terms[0]
+#         else:
+#             return z3.Sum(non_zero_terms)
+#     elif expr.is_Mul:
+#         # Multiplication case
+#         non_zero_factors = [sympy_to_z3(arg, subs, func_subs, extra_constraints) for arg in expr.args if not arg.is_zero]
+#         if len(non_zero_factors) == 0:
+#             return z3.RealVal(0)
+#         elif len(non_zero_factors) == 1:
+#             return non_zero_factors[0]
+#         else:
+#             return z3.Product(*non_zero_factors)
+#     elif expr.is_Pow:
+#         base = sympy_to_z3(expr.base, subs, func_subs, extra_constraints)
+#         # Z3 does not support real exponents directly
+#         if expr.exp.is_Integer:
+#             return base ** int(expr.exp)
+#         else:
+#             raise NotImplementedError("Z3 only supports integer exponents.")
+#     elif expr.is_Function:
+#         # Handle specific functions like Abs, Sin, Cos, etc.
+#         func_name = expr.func.__name__
+#         if func_name == "Abs":
+#             return z3.If(sympy_to_z3(expr.args[0], subs, func_subs, extra_constraints) >= 0,
+#                          sympy_to_z3(expr.args[0], subs, func_subs, extra_constraints),
+#                          -sympy_to_z3(expr.args[0], subs, func_subs, extra_constraints))
+#         elif func_name in ["sin", "cos"]:
+#             func_expr = expr
+#             if func_expr in func_subs:
+#                 z3_var = func_subs[func_expr]
+#             else:
+#                 # Create a new Z3 variable to represent the function
+#                 z3_var_name = f"{func_name}_{len(func_subs)}"
+#                 z3_var = z3.Real(z3_var_name)
+#                 func_subs[func_expr] = z3_var
+#                 # Add the constraint that the variable is between -1 and 1
+#                 extra_constraints.append(z3_var >= -1)
+#                 extra_constraints.append(z3_var <= 1)
+#             return z3_var
+#         else:
+#             raise NotImplementedError(f"Function '{func_name}' is not supported.")
+#     elif expr.is_Symbol:
+#         if expr in subs:
+#             return subs[expr]
+#         else:
+#             raise ValueError(f"Symbol '{expr}' not found in substitution dictionary.")
+#     elif expr.is_Number:
+#         return z3.RealVal(float(expr))
+#     else:
+#         raise NotImplementedError(f"Expression '{expr}' is not supported.")
+
+
+def sympy_to_z3(expr, subs, func_subs=None, extra_constraints=None):
     """
     Convert a SymPy expression to a Z3 expression.
 
     Args:
     - expr: A SymPy expression.
     - subs: A dictionary mapping SymPy symbols to Z3 variables.
+    - func_subs: A dictionary mapping SymPy function expressions to Z3 variables.
+    - extra_constraints: A list to collect additional constraints (e.g., s ∈ [-1,1]).
     """
+    if func_subs is None:
+        func_subs = {}
+    if extra_constraints is None:
+        extra_constraints = []
+
+    pi_z3 = z3.RealVal("3.141")
+    
     if expr.is_Add:
-        return sum(sympy_to_z3(arg, subs) for arg in expr.args)
+        # Filter out zero terms to avoid 0 being added unnecessarily
+        non_zero_terms = [sympy_to_z3(arg, subs, func_subs, extra_constraints) for arg in expr.args if not arg.is_zero]
+        if len(non_zero_terms) == 0:
+            return z3.RealVal(0)
+        elif len(non_zero_terms) == 1:
+            return non_zero_terms[0]
+        else:
+            return z3.Sum(non_zero_terms)
     elif expr.is_Mul:
-        return sympy.prod(sympy_to_z3(arg, subs) for arg in expr.args)
+        # Multiplication case
+        non_zero_factors = [sympy_to_z3(arg, subs, func_subs, extra_constraints) for arg in expr.args if not arg.is_zero]
+        if len(non_zero_factors) == 0:
+            return z3.RealVal(0)
+        elif len(non_zero_factors) == 1:
+            return non_zero_factors[0]
+        else:
+            return z3.Product(*non_zero_factors)
     elif expr.is_Pow:
-        base = sympy_to_z3(expr.base, subs)
-        # Z3 does not support real power, only integer. Handle special cases.
+        base = sympy_to_z3(expr.base, subs, func_subs, extra_constraints)
+        # Z3 does not support real exponents directly
         if expr.exp.is_Integer:
-            return base**int(expr.exp)
+            return base ** int(expr.exp)
         else:
             raise NotImplementedError("Z3 only supports integer exponents.")
     elif expr.is_Function:
-        # Handle specific functions, like Abs, Sin, Cos, etc.
-        if expr.func.__name__ == "Abs":
-            return z3.Abs(sympy_to_z3(expr.args[0], subs))
-        else:
-            # Attempt to find a matching Z3 function
-            func = getattr(z3, expr.func.__name__, None)
-            if func is not None:
-                return func(*[sympy_to_z3(arg, subs) for arg in expr.args])
+        # Handle specific functions like Abs, Sin, Cos, etc.
+        func_name = expr.func.__name__
+        
+        # Handle sine function
+        if func_name == "sin":
+            func_expr = expr
+            if func_expr in func_subs:
+                z3_var = func_subs[func_expr]
             else:
-                raise NotImplementedError(f"Function '{expr.func.__name__}' is not implemented in Z3")
+                # Create a new Z3 variable to represent the sine function
+                z3_var_name = f"sin_{len(func_subs)}"
+                z3_var = z3.Real(z3_var_name)
+                func_subs[func_expr] = z3_var
+
+                # Get the argument of the sine function (i.e., x in sin(x))
+                arg_z3 = sympy_to_z3(expr.args[0], subs, func_subs, extra_constraints)
+
+                # Always keep the bounds between -1 and 1
+                extra_constraints.append(z3_var >= -1)
+                extra_constraints.append(z3_var <= 1)
+
+                # For x in [0, pi/2]
+                sin_upper_1 = 6 * arg_z3 / (6 + arg_z3**2)
+                sin_lower_1 = arg_z3 - (arg_z3**3) / 6
+                constraint_1 = z3.Implies(z3.And(arg_z3 >= 0, arg_z3 <= pi_z3 / 2),
+                                          z3.And(z3_var <= sin_upper_1, z3_var >= sin_lower_1))
+                extra_constraints.append(constraint_1)
+
+                # For x in [-pi/2, 0]
+                sin_upper_2 = arg_z3 - (arg_z3**3) / 6
+                sin_lower_2 = 6 * arg_z3 / (6 + arg_z3**2)
+                constraint_2 = z3.Implies(z3.And(arg_z3 >= -pi_z3 / 2, arg_z3 < 0),
+                                          z3.And(z3_var <= sin_upper_2, z3_var >= sin_lower_2))
+                extra_constraints.append(constraint_2)
+
+            return z3_var
+
+        # Handle cosine function
+        elif func_name == "cos":
+            func_expr = expr
+            if func_expr in func_subs:
+                z3_var = func_subs[func_expr]
+            else:
+                # Create a new Z3 variable to represent the cosine function
+                z3_var_name = f"cos_{len(func_subs)}"
+                z3_var = z3.Real(z3_var_name)
+                func_subs[func_expr] = z3_var
+
+                # Get the argument of the cosine function (i.e., x in cos(x))
+                arg_z3 = sympy_to_z3(expr.args[0], subs, func_subs, extra_constraints)
+
+                # Always keep the bounds between -1 and 1
+                extra_constraints.append(z3_var >= -1)
+                extra_constraints.append(z3_var <= 1)
+
+                # For x in [-pi/2, pi/2]
+                cos_upper = 1 - (4 * arg_z3**2) / (pi_z3**2)
+                cos_lower = 1 - arg_z3**2 / 2
+                constraint = z3.Implies(z3.And(arg_z3 >= -pi_z3 / 2, arg_z3 <= pi_z3 / 2),
+                                        z3.And(z3_var <= cos_upper, z3_var >= cos_lower))
+                extra_constraints.append(constraint)
+
+            return z3_var
+
+        # Handle absolute value function
+        elif func_name == "Abs":
+            return z3.If(sympy_to_z3(expr.args[0], subs, func_subs, extra_constraints) >= 0,
+                         sympy_to_z3(expr.args[0], subs, func_subs, extra_constraints),
+                         -sympy_to_z3(expr.args[0], subs, func_subs, extra_constraints))
+        else:
+            raise NotImplementedError(f"Function '{func_name}' is not supported.")
     elif expr.is_Symbol:
-        # Convert single symbols to Z3 variables
         if expr in subs:
             return subs[expr]
         else:
-            raise ValueError(f"Symbol '{expr}' not found in subs dictionary.")
+            raise ValueError(f"Symbol '{expr}' not found in substitution dictionary.")
     elif expr.is_Number:
-        # Convert SymPy numbers to Z3 numbers
-        return RealVal(expr)
+        return z3.RealVal(float(expr))
     else:
-        # This branch is for constants and should be handled appropriately
-        # This might need to handle more specific cases or throw an error
-        return expr
+        raise NotImplementedError(f"Expression '{expr}' is not supported.")
 
 
-def extract_sympy_Net(net, sympy_vars=None):
+# def extract_sympy_Net(net, sympy_vars=None):
+#     input_size = net.layers[0].in_features
+#     x_dreal = [dreal.Variable(f"x{i}") for i in range(1, input_size + 1)]
+#     V_net_dreal = lyznet.extract_dreal_Net(net, x_dreal)
+#     V_net_sympy = sympy.sympify(str(V_net_dreal))
+#     V_x_sympy = [sympy.sympify(str(V_net_dreal.Differentiate(x))) 
+#                  for x in x_dreal]
+#     return V_net_sympy, V_x_sympy
+
+
+def extract_sympy_Net(net):
     input_size = net.layers[0].in_features
     x_dreal = [dreal.Variable(f"x{i}") for i in range(1, input_size + 1)]
     V_net_dreal = lyznet.extract_dreal_Net(net, x_dreal)
     V_net_sympy = sympy.sympify(str(V_net_dreal))
-    V_x_sympy = [sympy.sympify(str(V_net_dreal.Differentiate(x))) 
-                 for x in x_dreal]
-    return V_net_sympy, V_x_sympy
+    return V_net_sympy
 
 
 def matrix_multiply_dreal(A, B):
@@ -438,6 +668,7 @@ def compute_controller_gain_from_ELM_dreal(weights, bias, beta, system):
 
 def get_controller_from_ELM_dreal(weights, bias, beta, R_inv_sym, g_matrix, 
                                   symbolic_vars):
+    # calculate improved controller from V, f, g for control-affine system
     sys.setrecursionlimit(9999)
     dreal_vars = [dreal.Variable(str(v)) for v in symbolic_vars]
     subs = dict(zip(symbolic_vars, dreal_vars))
@@ -473,6 +704,7 @@ def get_controller_from_ELM_dreal(weights, bias, beta, R_inv_sym, g_matrix,
 
 
 def get_controller_from_Net_dreal(net, R_inv_sym, g_matrix, symbolic_vars):
+    # calculate improved controller from V, f, g for control-affine system
     dreal_vars = [dreal.Variable(str(v)) for v in symbolic_vars]
     subs = dict(zip(symbolic_vars, dreal_vars))
 
@@ -502,9 +734,148 @@ def get_controller_from_Net_dreal(net, R_inv_sym, g_matrix, symbolic_vars):
     return u_matrix_sympy
 
 
+def u_func_numpy_from_sontag(system, V_net):
+    x = sympy.Matrix(system.symbolic_vars)
+    V_net_matrix = sympy.Matrix([V_net])
+    grad_V = V_net_matrix.jacobian(x)    
+    f = system.symbolic_f
+    g = system.symbolic_g
+    a_x = grad_V * f 
+    b_x = grad_V * g 
+    b_x_norm_squared = (b_x.T * b_x)[0, 0]
+    u_expr = - (a_x[0, 0] + sympy.sqrt(a_x[0, 0]**2 + b_x_norm_squared**2)) / (b_x_norm_squared + 1e-8) * b_x.T
+    u_expr_numpy = sympy.lambdify(system.symbolic_vars, u_expr, modules=['numpy'])
+
+    def u_func_numpy(x):
+        x = numpy.atleast_2d(x)  
+        u_value_transposed = numpy.transpose(u_expr_numpy(*x.T))  
+        u_value = numpy.transpose(u_value_transposed, (0, 2, 1))
+        output = numpy.squeeze(u_value, axis=-1)
+        return output
+
+    u_func_numpy.is_numpy_func = True
+
+    return u_func_numpy
+
+
+def u_func_numpy_from_sontag_torch(net, system, f_torch=None, g_torch=None):
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+    def u_func_torch(x_numpy, f_torch=f_torch, g_torch=g_torch):
+        # Convert NumPy array to Torch tensor
+        x_torch = torch.tensor(x_numpy, dtype=torch.float32, device=device)
+
+        x_torch = torch.atleast_2d(x_torch)
+        x_torch.requires_grad = True
+
+        if f_torch is None:
+            f_values = evaluate_dynamics(system.f_torch, x_torch)
+            f_values = [f_value.unsqueeze(0) if f_value.dim() == 0 else f_value for f_value in f_values]
+            f_tensor = torch.stack(f_values, dim=1)
+        else:
+            f_tensor = f_torch(x_torch)
+        
+        if g_torch is None:
+            g_torch = system.g_torch
+
+        g_values = g_torch(x_torch)
+        g_transposed = g_values.transpose(1, 2)
+
+        # Compute V(x) and its gradient
+        V = net(x_torch).squeeze()
+        V_grad = torch.autograd.grad(
+            V.sum(), x_torch, create_graph=True, retain_graph=True
+        )[0]
+        V_grad_unsqueezed = V_grad.unsqueeze(-1)
+
+        # Compute Sontag's control law
+        a_x = torch.sum(V_grad * f_tensor, dim=1) 
+        b_x = torch.bmm(g_transposed, V_grad_unsqueezed).squeeze(-1)  
+
+        b_x_norm_squared = torch.sum(b_x ** 2, dim=1) 
+        b_x_norm_fourth = b_x_norm_squared ** 2
+
+        # epsilon = 1e-8
+        epsilon = 0
+        b_x_norm_squared_safe = b_x_norm_squared + epsilon  
+
+        u_sontag_temp = -(
+            a_x + torch.sqrt(a_x ** 2 + b_x_norm_fourth)
+        ) / b_x_norm_squared_safe  # Scalar Sontag's control term
+
+        # Compute control input u
+        u_sontag = u_sontag_temp.unsqueeze(-1) * b_x  # u(x) = Sontag's formula
+
+        # Convert the result to NumPy
+        return u_sontag.cpu().detach().numpy()
+
+    u_func_torch.is_numpy_func = True
+
+    return u_func_torch
+
+
+def u_func_numpy_from_Zubov_HJB_torch(net, system, g_torch=None, mu=0.1):
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    R_inv_numpy = numpy.linalg.inv(system.R)
+
+    if g_torch is None:
+        g_torch = system.g_torch
+
+    def u_func_torch(x_numpy):
+        x_torch = torch.tensor(x_numpy, dtype=torch.float32, device=device)
+        x_torch = torch.atleast_2d(x_torch)
+ 
+        V = net(x_torch)
+        scaling_factor = mu * (1 - V ** 2)
+        u_values_torch = get_controller_torch_from_Net(net, g_torch, R_inv_numpy)(x_torch)
+        
+        # V is solution to Zubov's equation, need to scale it
+        u_values_torch /= scaling_factor.unsqueeze(-1)  
+        return u_values_torch.cpu().detach().numpy().squeeze(-1)
+
+    u_func_torch.is_numpy_func = True
+
+    return u_func_torch
+
+
+def closed_loop_system_from_Zubov_HJB(net, system, mu=0.1):
+    V_net = extract_sympy_Net(net)
+    print("V done")
+
+    u_expr = get_controller_expr_from_Net(net, system.R, system.symbolic_g, system.symbolic_vars)
+    print("u done")
+ 
+
+    scaling_factor = mu * (1 - V_net)
+    u_expr = u_expr / scaling_factor
+
+    print("scaled u done")
+
+    # Form the closed-loop dynamics by combining system dynamics with the controller
+    f_u = get_closed_loop_f_expr(system.symbolic_f, system.symbolic_g, u_expr, system.symbolic_vars)
+    print("f_u done")
+    
+    # Define the closed-loop system name
+    sys_name = f"vdp_closed-loop_HJB_controller_{system.domain[0]}"
+    
+    # Create and return the closed-loop DynamicalSystem object
+    closed_loop_sys = lyznet.DynamicalSystem(f_u, system.domain, sys_name)
+    print("closed-loop system formed")
+    
+    return closed_loop_sys
+
+
 def read_controller_from_Net_dreal(net, symbolic_vars):
     dreal_vars = [dreal.Variable(str(v)) for v in symbolic_vars]
     u_net_dreal = lyznet.extract_dreal_UNet(net, dreal_vars)
+    u_matrix_sympy = [sympy.sympify(str(expr), evaluate=False) 
+                      for expr in u_net_dreal]
+    return u_matrix_sympy
+
+
+def read_controller_from_HomoNet_dreal(net, symbolic_vars):
+    dreal_vars = [dreal.Variable(str(v)) for v in symbolic_vars]
+    u_net_dreal, _ = lyznet.extract_dreal_HomoUNet(net, dreal_vars)
     u_matrix_sympy = [sympy.sympify(str(expr), evaluate=False) 
                       for expr in u_net_dreal]
     return u_matrix_sympy
@@ -519,6 +890,122 @@ def dreal_to_z3(dreal_expr, z3_variables):
     
     z3_expr = eval(dreal_expr_str, {"var_map": var_map, "z3": z3})    
     return z3_expr
+
+
+# def dreal_to_sympy(dreal_expr, sympy_variables):
+#     dreal_expr_str = str(dreal_expr)
+#     var_map = {f"x{i}": var for i, var in enumerate(sympy_variables, start=1)}
+    
+#     for dreal_name, sympy_var in var_map.items():
+#         dreal_expr_str = dreal_expr_str.replace(dreal_name, f"var_map['{dreal_name}']")
+    
+#     # sympy_expr = eval(dreal_expr_str, {"var_map": var_map, "sympy": sympy})
+#     eval_context = {
+#         "var_map": var_map,
+#         "sympy": sympy,
+#         "tanh": sympy.tanh,
+#         "sin": sympy.sin,
+#         "cos": sympy.cos,
+#         "cosh": sympy.cosh,
+#         "sinh": sympy.sinh,
+#         "exp": sympy.exp,
+#         "log": sympy.log,
+#         "sqrt": sympy.sqrt,
+#         "atan": sympy.atan,
+#         "asin": sympy.asin,
+#         "acos": sympy.acos,
+#         "abs": sympy.Abs
+#     }
+
+#     # print("dreal_expr_str: ", dreal_expr_str)
+#     # Evaluate the string expression within the context
+#     sympy_expr = eval(dreal_expr_str, eval_context)
+
+#     # sympy_expr = sympy.expand(sympy_expr)
+#     # sympy_expr = sympy.simplify(sympy_expr)
+#     return sympy_expr
+
+
+def dreal_to_sympy(dreal_expr, sympy_variables):
+    """
+    Convert a dReal expression to a SymPy expression.
+
+    Args:
+    - dreal_expr: A dReal expression.
+    - sympy_variables: A list of SymPy symbolic variables.
+
+    Returns:
+    - sympy_expr: A SymPy expression.
+    """
+
+    # Create a mapping from dReal variables to SymPy variables
+    dreal_vars = {f"x{i+1}": sympy_var for i, sympy_var in enumerate(sympy_variables)}
+
+    # Define a recursive function to process the conversion
+    def convert_expr(expr):
+        if isinstance(expr, dreal.Variable):
+            # Handle dReal variables by mapping them to SymPy variables
+            return dreal_vars.get(expr.name(), sympy.Symbol(expr.name()))
+
+        elif isinstance(expr, dreal.Expression):
+            # Convert dReal expressions by parsing operators
+            if expr.is_addition():
+                return sum(convert_expr(arg) for arg in expr.args())
+            elif expr.is_multiplication():
+                result = sympy.Integer(1)
+                for arg in expr.args():
+                    result *= convert_expr(arg)
+                return result
+            elif expr.is_subtraction():
+                return convert_expr(expr.lhs()) - convert_expr(expr.rhs())
+            elif expr.is_division():
+                return convert_expr(expr.lhs()) / convert_expr(expr.rhs())
+            elif expr.is_power():
+                return convert_expr(expr.lhs()) ** convert_expr(expr.rhs())
+
+        # Handle other functions like sin, cos, etc.
+        elif isinstance(expr, dreal.Function):
+            func_name = expr.function_name()
+            func_args = [convert_expr(arg) for arg in expr.args()]
+            sympy_func = getattr(sympy, func_name, None)
+
+            if sympy_func is None:
+                raise NotImplementedError(f"dReal function '{func_name}' is not implemented in SymPy.")
+
+            return sympy_func(*func_args)
+
+        # Handle numeric constants (including floats)
+        elif isinstance(expr, (int, float)):
+            return sympy.Float(expr)
+
+        else:
+            raise TypeError(f"Unsupported dReal expression type: {type(expr)}")
+
+    # Perform the conversion
+    sympy_expr = convert_expr(dreal_expr)
+    
+    # Optionally expand or simplify the result
+    # sympy_expr = sympy.simplify(sympy_expr)
+
+    return sympy_expr
+
+
+def simplify_dreal_expression(expr, dreal_vars):
+    sympy_vars = [sympy.symbols(str(var)) for var in dreal_vars]
+    expr_sympy = lyznet.utils.dreal_to_sympy(expr, sympy_vars)
+    simplified_expr_sympy = sympy.simplify(expr_sympy)
+    subs = {sym: dreal_var for sym, dreal_var in zip(sympy_vars, dreal_vars)}
+    simplified_expr_dreal = lyznet.utils.sympy_to_dreal(simplified_expr_sympy, subs)
+    return simplified_expr_dreal
+
+
+def compose_dreal_expressions(g_expr, y_vars, f_exprs, x_vars):
+    if len(y_vars) != len(f_exprs):
+        raise ValueError("Length of y_vars must match the length of f_exprs.")
+    
+    subs = {y_var: f_expr for y_var, f_expr in zip(y_vars, f_exprs)}
+    g_of_f_x = g_expr.Substitute(subs)
+    return g_of_f_x
 
 
 def compute_jacobian_np_dreal(symbolic_f, symbolic_vars, point):

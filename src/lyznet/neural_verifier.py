@@ -96,6 +96,31 @@ def extract_dreal_HomoNet(model, x):
     return V_net * (norm ** model.deg), input_layer_weight_norm
 
 
+def extract_dreal_HomoUNet(model, x):
+    layers = len(model.layers) 
+    weights = [layer.weight.data.cpu().numpy() for layer in model.layers]
+    biases = [layer.bias.data.cpu().numpy() for layer in model.layers]
+
+    final_layer_weight = model.final_layer.weight.data.cpu().numpy()
+    final_layer_bias = model.final_layer.bias.data.cpu().numpy()
+
+    # Compute the norm of the input and normalize the inputs
+    norm = dreal.sqrt(sum(xi * xi for xi in x))
+    h = [xi / norm for xi in x]
+
+    for i in range(layers):
+        z = np.dot(h, weights[i].T) + biases[i]
+        h = [dreal.tanh(z[j]) for j in range(len(weights[i]))]
+    
+    # Calculate U_net for each output neuron
+    U_net = [(np.dot(h, final_layer_weight[i].T) + final_layer_bias[i]) * (norm ** model.deg)
+             for i in range(final_layer_weight.shape[0])]
+    
+    input_layer_weight_norm = np.linalg.norm(weights[0])
+
+    return U_net, input_layer_weight_norm
+
+
 def extract_dreal_HomoPolyNet(model, x):
     layers = len(model.layers) 
     weights = [layer.weight.data.cpu().numpy() for layer in model.layers]
@@ -264,7 +289,8 @@ def neural_verifier(system, model, c2_P=None, c1_V=0.1, c2_V=1,
         for expr in system.symbolic_f
         ]
 
-    # print("dReal expressions of f: ", f)
+    print('_' * 50)
+    print("Verifying neural Lyapunov function:")
 
     if net_type == "Simple":
         V_learn = extract_dreal_SimpleNet(model, x)
@@ -322,9 +348,6 @@ def neural_verifier(system, model, c2_P=None, c1_V=0.1, c2_V=1,
         condition = dreal.logical_imply(x_bound, target)
         return dreal.CheckSatisfiability(dreal.logical_not(condition), config)
  
-    print('_' * 50)
-    print("Verifying neural Lyapunov function:")
-
     if c2_P is not None:
         c1_V = lyznet.utils.bisection_glb(Check_inclusion, 0, 1, accuracy)
         print(f"Verified V<={c1_V} is contained in x^TPx<={c2_P}.")
@@ -336,6 +359,53 @@ def neural_verifier(system, model, c2_P=None, c1_V=0.1, c2_V=1,
     print(f"Verified V<={c2_V} will reach V<={c1_V}.")
     end_time = time.time()
     print(f"Time taken for verifying Lyapunov function of {system.name}: " 
+          f"{end_time - start_time} seconds.\n")
+
+    return c1_V, c2_V
+
+def neural_clf_verifier(system, model, c2_P=None, c1_V=0.1, c2_V=1, 
+                        tol=1e-4, accuracy=1e-2, number_of_jobs=32):
+
+    config = lyznet.utils.config_dReal(number_of_jobs=number_of_jobs, tol=tol)
+    xlim = system.domain
+
+    x = [dreal.Variable(f"x{i}") 
+         for i in range(1, len(system.symbolic_vars) + 1)]
+
+    V_learn = extract_dreal_Net(model, x)
+    print("V = ", V_learn.Expand())
+
+    quad_V = dreal.Expression(0)
+    for i in range(len(x)):
+        for j in range(len(x)):
+            quad_V += x[i] * system.P[i][j] * x[j]
+    
+    if c2_P is not None:
+        target = quad_V <= c2_P
+
+    start_time = time.time()
+    def Check_inclusion(c1):
+        x_bound = lyznet.utils.get_bound(x, xlim, V_learn, c2_V=c1)
+        condition = dreal.logical_imply(x_bound, target)
+        return dreal.CheckSatisfiability(dreal.logical_not(condition), config)
+ 
+    print('_' * 50)
+    print("Verifying neural Lyapunov function:")
+
+    if c2_P is not None:
+        c1_V = lyznet.utils.bisection_glb(Check_inclusion, 0, 1, accuracy)
+        print(f"Verified V<={c1_V} is contained in x^TPx<={c2_P}.")
+    else:
+        print(f"Target level set not specificed. Set it to be V<={c1_V}.")        
+
+    c2_V = lyznet.clf_reach_verifier_dreal(system, x, V_learn, c1_V, 
+                                           c_max=c2_V, tol=tol, 
+                                           accuracy=accuracy,
+                                           number_of_jobs=number_of_jobs)    
+
+    print(f"Verified V<={c2_V} will reach V<={c1_V}.")
+    end_time = time.time()
+    print(f"Time taken for verifying control Lyapunov function of {system.name}: " 
           f"{end_time - start_time} seconds.\n")
 
     return c1_V, c2_V

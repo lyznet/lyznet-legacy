@@ -72,7 +72,7 @@ class ControlAffineSystem(DynamicalSystem):
                  u_expr=None):
         super().__init__(f, domain, name, Q=Q)
         self.system_type = "ControlAffineSystem"
-        # self.g = g
+        self.g = g
         self.symbolic_g = sympy.Matrix(g) 
         origin = {var: 0 for var in self.symbolic_vars}
         self.B = np.array(self.symbolic_g.subs(origin)).astype(np.float64)
@@ -117,12 +117,20 @@ class ControlAffineSystem(DynamicalSystem):
         output = np.squeeze(u_value, axis=-1)
         return output
 
+    # def g_numpy_vectorized(self, samples):
+    #     if samples.ndim == 1:
+    #         samples = samples.reshape(1, -1)
+    #     g_x = self.g_numpy(*samples.T)
+    #     if g_x.ndim == 2:
+    #         g_x = np.tile(g_x[np.newaxis, :, :], (samples.shape[0], 1, 1))
+    #     return g_x
+
     def g_numpy_vectorized(self, samples):
         if samples.ndim == 1:
             samples = samples.reshape(1, -1)
-        g_x = self.g_numpy(*samples.T)
-        if g_x.ndim == 2:
-            g_x = np.tile(g_x[np.newaxis, :, :], (samples.shape[0], 1, 1))
+        
+        g_x = np.array([self.g_numpy(*sample) for sample in samples], 
+                        dtype=np.float64)
         return g_x
 
     def compute_lqr_gain(self):
@@ -142,3 +150,21 @@ class ControlAffineSystem(DynamicalSystem):
         P = scipy.linalg.solve_continuous_are(self.A, self.B, self.Q, self.R)
         K = - np.linalg.inv(self.R) @ (self.B.T @ P)
         return P, K
+
+
+class DiscreteDynamicalSystem(DynamicalSystem):
+    def __init__(self, f, domain, name, symbolic_vars=None, Q=None):
+        super().__init__(f, domain, name, symbolic_vars=symbolic_vars, Q=Q)
+        self.system_type = "DiscreteDynamicalSystem"
+
+    def compute_quadratic_lyapunov_function(self):
+        if not np.all(np.abs(np.linalg.eigvals(self.A)) < 1):
+            print("Skipping solving Lyapunov equation: "
+                  "A is not Schur stable.")
+            return None
+        if not np.all(np.linalg.eigvals(self.Q) > 0):
+            print("Skipping solving Lyapunov equation: "
+                  "Q is not positive definite.")
+            return None   
+        self.P = scipy.linalg.solve_discrete_lyapunov(self.A.T, self.Q)
+        return self.P

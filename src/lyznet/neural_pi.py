@@ -8,15 +8,15 @@ import scipy
 
 
 def get_closed_loop_f_expr(f_expr, g_expr, u_expr, symbolic_vars):
-    print("Computing closed-loop dynamics with neural network controller...")
-    lyznet.tik()
+    # print("Computing closed-loop dynamics with a given controller...")
+    # lyznet.tik()
     f_u_matrix = (sp.Matrix(f_expr) 
                   + lyznet.utils.sympy_matrix_multiply_dreal(
                     sp.Matrix(g_expr), sp.Matrix(u_expr), symbolic_vars
                     )
                   )
     f_u = [element[0] for element in f_u_matrix.tolist()]
-    lyznet.tok()    
+    # lyznet.tok()    
     return f_u
 
 
@@ -199,9 +199,10 @@ def elm_pi(system, initial_u=None, num_of_iters=10, num_colloc_pts=3000,
     pre_K = None  
     Dg_zero = None
     if gain_loss is not None:
+        ep = [0] * len(system.symbolic_vars)
         K = np.array(
                 lyznet.utils.compute_jacobian_np_dreal(
-                    u_expr, system.symbolic_vars
+                    u_expr, system.symbolic_vars, ep
                     )
                 )
         Dg_zero = lyznet.utils.compute_Dg_zero(system)
@@ -394,9 +395,10 @@ def neural_pi(system, f_torch=None, g_torch=None, initial_u=None,
               np.linalg.eigvals(closed_loop_sys.A))
 
         # calculating linear gain and prediction
+        ep = [0] * len(symbolic_vars)
         K = np.array(
                 lyznet.utils.compute_jacobian_np_dreal(
-                    u_expr, symbolic_vars
+                    u_expr, symbolic_vars, ep
                     )
                 )
         print(f"Linear gain at iteration {iter_num}:", K)

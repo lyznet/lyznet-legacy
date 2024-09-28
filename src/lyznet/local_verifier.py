@@ -3,7 +3,7 @@ import time
 import numpy as np
 import dreal
 import lyznet
-
+import sympy as sp
 
 def compositional_local_stability_verifier(system, tol=1e-4, accuracy=1e-5):
     def x_bound_c(vars_list, c):
@@ -116,14 +116,21 @@ def compositional_local_stability_verifier(system, tol=1e-4, accuracy=1e-5):
 
 
 def local_stability_verifier(system, tol=1e-4, accuracy=1e-5):
-    # Check eigenvalues of system.A
     eigenvalues = np.linalg.eigvals(system.A)
-    if any(np.real(ev) > 1e-7 for ev in eigenvalues):
-        print("The system is unstable.")
-        return
-    elif any(-1e-7 < np.real(ev) < 1e-7 for ev in eigenvalues):
-        print("The linearization is inconclusive for stability analysis.")
-        return
+    if system.system_type == "DiscreteDynamicalSystem":
+        if any(np.abs(ev) > 1 + 1e-7 for ev in eigenvalues):
+            print("The system is unstable.")
+            return
+        elif any(1 - 1e-7 < np.abs(ev) <= 1 + 1e-7 for ev in eigenvalues):
+            print("The linearization is inconclusive for stability analysis.")
+            return
+    else:
+        if any(np.real(ev) > 1e-7 for ev in eigenvalues):
+            print("The system is unstable (continuous-time).")
+            return
+        elif any(-1e-7 < np.real(ev) < 1e-7 for ev in eigenvalues):
+            print("The linearization is inconclusive for stability analysis.")
+            return
 
     config = lyznet.utils.config_dReal(number_of_jobs=32, tol=tol)
     xlim = system.domain
@@ -164,11 +171,21 @@ def local_stability_verifier(system, tol=1e-4, accuracy=1e-5):
             Dg[i][j] = g[i].Differentiate(x[j])
 
     P_Dg = np.dot(system.P, Dg)
-
-    # Frobenios norm as an overa-approximation of 2-norm
-    frobenius_norm_sq = sum(sum(m_ij**2 for m_ij in row) for row in P_Dg)
-    h = (2**2 * frobenius_norm_sq) <= r**2
-    # print(h)
+    if system.system_type == "DiscreteDynamicalSystem": 
+        A_P_Dg = np.dot(system.A.T, P_Dg)
+        frobenius_norm_sq_A_P_Dg = sum(sum(m_ij**2 for m_ij in row) 
+                                       for row in A_P_Dg)
+        frobenius_norm_sq_Dg = sum(sum(m_ij**2 for m_ij in row) for row in Dg)
+        P_norm = np.linalg.norm(system.P, ord=2)
+        norm_sq_bound = 8*frobenius_norm_sq_A_P_Dg + 2*P_norm**2*frobenius_norm_sq_Dg**2
+        h = norm_sq_bound <= r**2
+    else:
+        # Frobenios norm as an overa-approximation of 2-norm
+        # frobenius_norm_sq_P_Dg = sum(sum(m_ij**2 for m_ij in row) for row in P_Dg)
+        # h = (2**2 * frobenius_norm_sq_P_Dg) <= r**2
+        P_Dg_symmetric = P_Dg + P_Dg.T
+        frobenius_norm_sq_P_Dg = sum(sum(m_ij**2 for m_ij in row) for row in P_Dg_symmetric)
+        h = frobenius_norm_sq_P_Dg <= r**2
 
     start_time = time.time()
     if dreal.CheckSatisfiability(dreal.logical_not(h), config) is None:
@@ -204,3 +221,17 @@ def local_stability_verifier(system, tol=1e-4, accuracy=1e-5):
     print(f"Largest level set x^T*P*x <= {c_best} verified by linearization.")
     print(f"Time taken for verification: {end_time - start_time} seconds.\n")
     return c_best
+
+
+def local_stabilization_verifier(system, tol=1e-4, accuracy=1e-5, c_max=100):
+    if system.P is None:
+        return
+    print("Verifying stabilization by linear controller...")
+    u = sp.Matrix(system.K) * sp.Matrix(system.symbolic_vars)
+    f_u = lyznet.get_closed_loop_f_expr(system.f, system.g, u, 
+                                        system.symbolic_vars)
+    closed_loop_sys = lyznet.DynamicalSystem(f_u, system.domain, system.name)
+    closed_loop_sys.P = system.P
+    c1_P = lyznet.local_stability_verifier(closed_loop_sys)
+    c2_P = lyznet.quadratic_reach_verifier(closed_loop_sys, c1_P, c_max=c_max)
+    return c2_P
