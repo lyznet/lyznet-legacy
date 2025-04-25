@@ -11,9 +11,9 @@ import lyznet
 
 
 plt.rcParams['pdf.fonttype'] = 42
-# rc('font', **{'family': 'Linux Libertine O'})
-# plt.rcParams['font.size'] = 16
-# plt.rcParams['mathtext.fontset'] = 'stix'
+rc('font', **{'family': 'Linux Libertine O'})
+plt.rcParams['font.size'] = 24
+plt.rcParams['mathtext.fontset'] = 'stix'
 
 device = 'cuda' if torch.cuda.is_available() else 'cpu'
 
@@ -238,13 +238,24 @@ def plot_V(system, net=None, model_path=None, V_list=None, c_lists=None,
            phase_portrait=None, elm_model=None, lie_derivative=None, 
            plot_trajectories=None, n_trajectories=50, plot_cost=None,
            u_func=None, Q=None, R=None, closed_loop_f_numpy=None,
-           obstacles=None, plot_control=True):
+           obstacles=None, plot_control=True, h=None, bias_correction=False):
 
     domain = system.domain
     d = len(system.symbolic_vars)
 
     print("Plotting learned Lyapunov function and level sets...")
     lyznet.tik()
+
+    # Compute bias correction if enabled
+    V_bias = 0
+    DV_bias = 0
+    if bias_correction and net is not None:
+        x_zero = torch.zeros((1, len(system.symbolic_vars)), dtype=torch.float32).to(device)
+        x_zero.requires_grad = True
+        V_zero = net(x_zero).squeeze()
+        DV_bias = torch.autograd.grad(V_zero.sum(), x_zero, create_graph=False)[0].detach().cpu().numpy()
+        V_bias = V_zero.item()
+
     if d == 1:
         x1 = np.linspace(*domain[0], 400)
         x1 = x1.reshape(-1, 1)  # Reshape to 2D array for consistency
@@ -272,6 +283,10 @@ def plot_V(system, net=None, model_path=None, V_list=None, c_lists=None,
             x_test = torch.tensor(input_array, dtype=torch.float32).to(device)
             V_net = net(x_test)
             V_test = V_net.detach().cpu().numpy().reshape(x1.shape)
+
+            if bias_correction:
+                V_test = V_test - (input_array @ DV_bias.T + V_bias)
+
         else: 
             if P is not None:
                 V_test = quad_V_test
@@ -333,6 +348,10 @@ def plot_V(system, net=None, model_path=None, V_list=None, c_lists=None,
             x_test = torch.tensor(input_array, dtype=torch.float32).to(device)
             V_net = net(x_test)
             V_test = V_net.detach().cpu().numpy().reshape(x1.shape)
+        
+            if bias_correction:
+                V_test = V_test - (input_array @ DV_bias.T + V_bias).reshape(x1.shape)
+
         else: 
             if system.P is not None:
                 V_test = quad_V_test
@@ -364,14 +383,6 @@ def plot_V(system, net=None, model_path=None, V_list=None, c_lists=None,
                 ax2.contour(x1, x2, func_eval, levels=levels,
                             colors=color, linewidths=2, linestyles='-.')
 
-        # if V_list is not None and c_lists is not None:
-        #     for func, levels in zip(V_list, c_lists):
-        #         func_input_split = np.split(input_array, input_array.shape[1], 
-        #                                     axis=1)
-        #         func_eval = func(*func_input_split).reshape(x1.shape)
-        #         ax2.contour(x1, x2, func_eval, levels=levels,
-        #                     colors='g', linewidths=2, linestyles='-.')    
-
         if c1_P is not None: 
             ax2.contour(x1, x2, quad_V_test, levels=[c1_P], 
                         colors='r', linewidths=2, linestyles='--')
@@ -381,18 +392,18 @@ def plot_V(system, net=None, model_path=None, V_list=None, c_lists=None,
                         colors='r', linewidths=2, linestyles='--')
         
         if c1_V is not None:
-            ax2.contour(x1, x2, V_test, colors='b', levels=[c1_V])
+            cs1 = ax2.contour(x1, x2, V_test, colors='b', levels=[c1_V])
+            ax2.clabel(cs1, inline=1, fontsize=6)
         
         if c2_V is not None:
-            cs = ax2.contour(x1, x2, V_test, colors='b', levels=[c2_V], 
-                             linewidths=3)    
+            cs2 = ax2.contour(x1, x2, V_test, colors='b', levels=[c2_V], 
+                              linewidths=3)    
+            ax2.clabel(cs2, inline=1, fontsize=10)
 
         if phase_portrait is not None:
             plot_phase_portrait(x1, x2, system, 
                                 closed_loop_f_numpy=closed_loop_f_numpy)
 
-        if c2_V is not None:
-            ax2.clabel(cs, inline=1, fontsize=10)
         ax2.set_xlabel(r'$x_1$', fontsize=24)
         ax2.set_ylabel(r'$x_2$', fontsize=24)
         ax2.set_title('Level sets')
@@ -400,6 +411,11 @@ def plot_V(system, net=None, model_path=None, V_list=None, c_lists=None,
 
     if obstacles is not None:
         plot_obstacles(ax2, obstacles)
+
+    if h is not None:
+        h_values = np.array([h(xi) for xi in input_array]).reshape(x1.shape)
+        ax2.contourf(x1, x2, h_values, levels=[1, np.inf], colors=['grey'], 
+                     alpha=0.7)
 
     if plot_trajectories is not None:
         simulate_trajectories(system, model_path, 

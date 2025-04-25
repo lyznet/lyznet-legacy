@@ -5,6 +5,7 @@ import dreal
 import lyznet
 import sympy as sp
 
+
 def compositional_local_stability_verifier(system, tol=1e-4, accuracy=1e-5):
     def x_bound_c(vars_list, c):
         if not vars_list:
@@ -67,7 +68,6 @@ def compositional_local_stability_verifier(system, tol=1e-4, accuracy=1e-5):
     for i in range(rows):
         for j in range(cols):
             expr = P_Dg[i][j]
-            # print(f"P_Dg[{i}][{j}]: ", expr)
             expr_str = expr.to_string()
             found_vars = [var for var in variables if var in expr_str]
             dreal_vars_in_P_Dg[i][j] = [x[variables.index(var)] 
@@ -115,7 +115,7 @@ def compositional_local_stability_verifier(system, tol=1e-4, accuracy=1e-5):
     return c_best
 
 
-def local_stability_verifier(system, tol=1e-4, accuracy=1e-5):
+def local_stability_verifier(system, tol=1e-4, accuracy=1e-5, h=None):
     eigenvalues = np.linalg.eigvals(system.A)
     if system.system_type == "DiscreteDynamicalSystem":
         if any(np.abs(ev) > 1 + 1e-7 for ev in eigenvalues):
@@ -157,8 +157,22 @@ def local_stability_verifier(system, tol=1e-4, accuracy=1e-5):
         for expr in system.symbolic_f
         ]
 
-    Q = np.array(system.Q).astype(np.float64)
-    r = np.min(np.linalg.eigvalsh(Q)) - epsilon
+    if system.system_type == "DiscreteDynamicalSystem":
+        # Discrete-time Lyapunov condition: V(Ax) - V(x)
+        Q = (system.A.T @ system.P @ system.A - system.P).astype(np.float64)
+        r = np.max(np.abs(np.linalg.eigvals(Q))) - epsilon
+
+        if r < 0:
+            print("V(f) - V(x) is not negative definite: the system is not locally stable!")
+            return None
+    else:
+        # Continuous-time Lyapunov condition: DV*f
+        Q = (-system.P @ system.A - system.A.T @ system.P).astype(np.float64)
+        r = np.min(np.linalg.eigvalsh(Q)) - epsilon
+
+        if r < 0:
+            print("V is not a Lyapunov function: DV*f is not negative definite!")
+            return None
 
     g = [
         f[i] - sum(system.A[i][j] * x[j] for j in range(len(x))) 
@@ -178,17 +192,18 @@ def local_stability_verifier(system, tol=1e-4, accuracy=1e-5):
         frobenius_norm_sq_Dg = sum(sum(m_ij**2 for m_ij in row) for row in Dg)
         P_norm = np.linalg.norm(system.P, ord=2)
         norm_sq_bound = 8*frobenius_norm_sq_A_P_Dg + 2*P_norm**2*frobenius_norm_sq_Dg**2
-        h = norm_sq_bound <= r**2
+        hessian_condition = norm_sq_bound <= r**2
     else:
         # Frobenios norm as an overa-approximation of 2-norm
         # frobenius_norm_sq_P_Dg = sum(sum(m_ij**2 for m_ij in row) for row in P_Dg)
-        # h = (2**2 * frobenius_norm_sq_P_Dg) <= r**2
+        # hessian_condition = (2**2 * frobenius_norm_sq_P_Dg) <= r**2
         P_Dg_symmetric = P_Dg + P_Dg.T
+        # print("P_Dg_symmetric: ", P_Dg_symmetric)
         frobenius_norm_sq_P_Dg = sum(sum(m_ij**2 for m_ij in row) for row in P_Dg_symmetric)
-        h = frobenius_norm_sq_P_Dg <= r**2
+        hessian_condition = frobenius_norm_sq_P_Dg <= r**2
 
     start_time = time.time()
-    if dreal.CheckSatisfiability(dreal.logical_not(h), config) is None:
+    if dreal.CheckSatisfiability(dreal.logical_not(hessian_condition), config) is None:
         end_time = time.time()
         print("Global asymptotic stability verified by linearization!")
         print(f"Time taken for verification: {end_time - start_time}"
@@ -197,11 +212,19 @@ def local_stability_verifier(system, tol=1e-4, accuracy=1e-5):
         print("Quadratic Lyapunov function can't verify global stability.\n"
               "Verifying local stability...")
 
+    # add safety constraints
+    if h is not None:
+        h_conditions = [
+            lyznet.utils.sympy_to_dreal(hi, dict(zip(system.symbolic_vars, x)))
+            for hi in h
+        ]
+        safe_set = dreal.logical_and(*[hi < 1 for hi in h_conditions])  
+
     def Check_local_stability(c):    
         x_bound = lyznet.utils.get_bound(x, xlim, V, c2_V=c)
         omega = V <= c
         stability = dreal.logical_imply(
-            dreal.logical_and(omega, x_bound), h
+            dreal.logical_and(omega, x_bound), hessian_condition
             )
         x_boundary = dreal.logical_or(x[0] == xlim[0][0], x[0] == xlim[0][1])
         for i in range(1, len(x)):
@@ -211,6 +234,11 @@ def local_stability_verifier(system, tol=1e-4, accuracy=1e-5):
             x_bound, dreal.logical_not(x_boundary)
             )
         condition = dreal.logical_and(stability, set_inclusion)
+
+        if h is not None:
+            safety = dreal.logical_imply(omega, safe_set)
+            condition = dreal.logical_and(condition, safety)
+
         return dreal.CheckSatisfiability(dreal.logical_not(condition), config)
 
     start_time = time.time()
@@ -228,9 +256,10 @@ def local_stabilization_verifier(system, tol=1e-4, accuracy=1e-5, c_max=100):
         return
     print("Verifying stabilization by linear controller...")
     u = sp.Matrix(system.K) * sp.Matrix(system.symbolic_vars)
-    f_u = lyznet.get_closed_loop_f_expr(system.f, system.g, u, 
-                                        system.symbolic_vars)
+    f_u = lyznet.get_closed_loop_f_expr(system.symbolic_f, system.symbolic_g, 
+                                        u, system.symbolic_vars)
     closed_loop_sys = lyznet.DynamicalSystem(f_u, system.domain, system.name)
+    # use P from LQR solution instead of solving P again
     closed_loop_sys.P = system.P
     c1_P = lyznet.local_stability_verifier(closed_loop_sys)
     c2_P = lyznet.quadratic_reach_verifier(closed_loop_sys, c1_P, c_max=c_max)

@@ -330,7 +330,7 @@ def elm_pi(system, initial_u=None, num_of_iters=10, num_colloc_pts=3000,
 
 def neural_pi(system, f_torch=None, g_torch=None, initial_u=None, 
               num_of_iters=10, lr=0.001, 
-              layer=2, width=10, num_colloc_pts=300000, max_epoch=5,
+              layer=2, width=10, num_colloc_pts=300000, batch_size=32, max_epoch=5,
               data=None, n_samples=3000, plot_each_iteration=None,
               final_plot=None, verify=None):
 
@@ -367,7 +367,10 @@ def neural_pi(system, f_torch=None, g_torch=None, initial_u=None,
     R_inv_numpy = np.linalg.inv(R_numpy)
 
     if g_torch is None:
-        g_torch = system.g_torch
+        g_torch = system.g_torch_vectorized
+
+    if f_torch is None:
+        f_torch = system.f_torch_vectorized
 
     initial_net = None
 
@@ -424,6 +427,7 @@ def neural_pi(system, f_torch=None, g_torch=None, initial_u=None,
         net, model_path = lyznet.neural_learner(
             system, data=data, lr=lr, layer=layer, width=width, 
             num_colloc_pts=num_colloc_pts, 
+            batch_size=batch_size,
             max_epoch=max_epoch, loss_mode=loss_mode, 
             omega=omega, u_func=u_func,
             f_torch=f_torch, g_torch=g_torch, R_inv=R_inv_numpy, 

@@ -1,0 +1,18 @@
+2d_poly_lasalle_1 (E8),Z3-Complete-SR,no solution,0.4404926300048828,
+2d_poly_lasalle_1 (E8),Z3-Complete-SR-LaSalle,success,0.5321016311645508,x1**4 + 2*x2**2
+2d_poly_lasalle_1 (E8),LP-CEGIS-SR,no solution,0.08196282386779785,
+2d_poly_lasalle_1 (E8),LP-CEGIS-SR-LaSalle,success,0.4440155029296875,x1**4/100 + x2**2/50
+2d_poly_lasalle_1 (E8),Z3-CEGIS-SR,no solution,2.707862138748169,
+2d_poly_lasalle_1 (E8),Z3-CEGIS-SR-LaSalle,success,3.0211095809936523,x1**4 + 2*x2**2
+2d_poly_lasalle_2 (E9),Z3-Complete-SR,no solution,0.47991180419921875,
+2d_poly_lasalle_2 (E9),Z3-Complete-SR-LaSalle,success,0.16978955268859863,x1**6 + 3*x2**2
+2d_poly_lasalle_2 (E9),LP-CEGIS-SR,no solution,0.10439515113830566,
+2d_poly_lasalle_2 (E9),LP-CEGIS-SR-LaSalle,success,0.22016048431396484,x1**6/100 + 3*x2**2/100
+2d_poly_lasalle_2 (E9),Z3-CEGIS-SR,no solution,2.869547128677368,
+2d_poly_lasalle_2 (E9),Z3-CEGIS-SR-LaSalle,success,3.289947032928467,x1**6 + 3*x2**2
+2d_poly_lasalle_3 (E10),Z3-Complete-SR,no solution,0.460493803024292,
+2d_poly_lasalle_3 (E10),Z3-Complete-SR-LaSalle,success,2.242452621459961,x1**2 + x2**2
+2d_poly_lasalle_3 (E10),LP-CEGIS-SR,no solution,0.1092221736907959,
+2d_poly_lasalle_3 (E10),LP-CEGIS-SR-LaSalle,success,1.2240500450134277,x1**2/100 + x2**2/100
+2d_poly_lasalle_3 (E10),Z3-CEGIS-SR,no solution,3.0940213203430176,
+2d_poly_lasalle_3 (E10),Z3-CEGIS-SR-LaSalle,success,4.0740392208099365,x1**2 + x2**2

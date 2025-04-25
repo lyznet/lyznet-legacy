@@ -307,6 +307,10 @@ def numpy_elm_verifier(system, weights, bias, beta, c2_P,
             quad_V += x[i] * system.P[i][j] * x[j]
     target = quad_V <= c2_P
 
+    # c2_V = 1
+    # c1_V, V = lyznet.strict_local_verifier(x, xlim, f, V_learn, c2_V, config,
+    #                                        symbolic_evaluation=False)
+
     start_time = time.time()
 
     def Check_inclusion(c1):

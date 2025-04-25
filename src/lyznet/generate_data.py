@@ -16,13 +16,14 @@ import warnings
 
 def generate_data(system, n_samples=None, v_max=200, 
                   overwrite=False, n_nodes=32, plot=True, 
-                  transform="tanh", omega=None):
+                  transform="tanh", omega=None, T=1, eps=1e-7,
+                  X_MAX=1e+6):
     domain = system.domain
     d = len(domain)  
 
-    X_MAX = 1e+6
-    eps = 1e-7
-    T = 1
+    X_MAX = X_MAX
+    eps = eps
+    T = T
 
     def augmented_dynamics(t, z):
         # dz_ = [func(*z[:-1]) for func in system.f_numpy]
@@ -211,7 +212,7 @@ def generate_CM_data(system, n_samples=None, overwrite=False, n_nodes=32, plot=T
 
 
 def generate_dts_data(system, n_samples=None, v_max=200, 
-                      overwrite=False, n_nodes=32, plot=True, dt=0.003, mu=0.2):
+                      overwrite=False, n_nodes=32, plot=True, h=None):
     domain = system.domain
     d = len(domain)  
 
@@ -219,13 +220,26 @@ def generate_dts_data(system, n_samples=None, v_max=200,
     eps = 1e-7
     warning_steps = 1e+6
 
+    mu = 40/v_max  # 1 - exp(-40) is practically 1
+
+    # def augmented_dynamics_discrete(x, z):
+    #     dz = sum([s**2 for s in x])  # stage cost
+
     def augmented_dynamics_discrete(x, z):
-        dz = sum([s**2 for s in x])  # stage cost
+        x = np.array(x, dtype=np.float64).flatten()  # Ensure consistent type
+        h_value = h(x) if h is not None else None
+
+        if h is not None and h_value >= 1:
+            z_next = v_max + 1
+        else:
+            gamma = 1 + 1 / (1 - h_value) if h is not None else 1
+            dz = sum([s**2 for s in x]) * gamma
+            z_next = z + dz
+
         x_next = system.f_numpy(*x)
 
         # Ensure x_next is a numpy array with consistent dtype
         x_next = np.array(x_next, dtype=np.float64).flatten()
-        z_next = z + dt*dz
         z_next = np.array(z_next, dtype=np.float64).flatten()
         return x_next, z_next
 
@@ -285,10 +299,6 @@ def generate_dts_data(system, n_samples=None, v_max=200,
         x_train = np.array([np.squeeze(res[0]) for res in results])
         y_train = np.array([np.squeeze(res[1]) for res in results])
         z_values = np.array([np.squeeze(res[2]) for res in results])
-
-        # Final check to ensure no object dtype is used
-        if y_train.dtype == np.object or z_values.dtype == np.object:
-            raise ValueError("Detected object dtype, please check the data processing steps.")
 
         print("Saving training data...")
         t_data = np.column_stack((x_train, y_train))
@@ -358,12 +368,6 @@ def generate_pmp_data(system, n_samples=None, T=200, N=1000, tol=1e-5, mu=0.1,
             system.symbolic_f, system.symbolic_g, variables)
 
     t = np.linspace(0, T, N)
-
-    # Check if data already exists and load it
-    if os.path.exists(t_filename) and not overwrite:
-        print(f"Data exists. Loading data from {t_filename}...")
-        data = np.load(t_filename)
-        return data
 
     # PMP ODEs for f, lambda, and V
     def pmp_odes(t, y):
@@ -444,31 +448,37 @@ def generate_pmp_data(system, n_samples=None, T=200, N=1000, tol=1e-5, mu=0.1,
         else:
             return None, None
 
-    # Run simulations in parallel
-    print("Generating new training data...")
-    results = Parallel(n_jobs=-1)(
-        delayed(run_simulation)(i) for i in tqdm(range(n_samples), 
-                desc="Generating PMP data"))
+    # Check if data already exists and load it
+    if os.path.exists(t_filename) and not overwrite:
+        print(f"Data exists. Loading data from {t_filename}...")
+        data = np.load(t_filename)
+        collected_data_x, collected_data_w = data[:, :-1], data[:, -1]
+    else:
+        # Run simulations in parallel
+        print("Generating new training data...")
+        results = Parallel(n_jobs=-1)(
+            delayed(run_simulation)(i) for i in tqdm(range(n_samples), 
+                    desc="Generating PMP data"))
 
-    # Collect and return valid results
-    collected_data_x = []
-    collected_data_w = []
+        # Collect and return valid results
+        collected_data_x = []
+        collected_data_w = []
 
-    for result in results:
-        if result is not None:
-            x_data, w_data = result
-            if x_data is not None and w_data is not None:
-                collected_data_x.append(x_data)  # state x
-                collected_data_w.append(w_data)  # value function w
+        for result in results:
+            if result is not None:
+                x_data, w_data = result
+                if x_data is not None and w_data is not None:
+                    collected_data_x.append(x_data)  # state x
+                    collected_data_w.append(w_data)  # value function w
 
-    collected_data_x = np.array(collected_data_x)
-    collected_data_w = np.array(collected_data_w)
+        collected_data_x = np.array(collected_data_x)
+        collected_data_w = np.array(collected_data_w)
 
-    # Save data if requested
-    if save and collected_data_x.size > 0 and collected_data_w.size > 0:
-        data = np.column_stack((collected_data_x, collected_data_w))
-        np.save(t_filename, data)
-        print(f"Data saved to {t_filename}")
+        # Save data if requested
+        if save and collected_data_x.size > 0 and collected_data_w.size > 0:
+            data = np.column_stack((collected_data_x, collected_data_w))
+            np.save(t_filename, data)
+            print(f"Data saved to {t_filename}")
 
     # Plot results if requested
     if plot and collected_data_x.size > 0 and collected_data_w.size > 0:

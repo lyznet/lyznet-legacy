@@ -1,0 +1,35 @@
+2d_poly_1 (E1),Z3-Complete-SR,success,0.3457303047180176,x1**2 + x2**2
+2d_poly_1 (E1),LP-CEGIS,success,0.11337852478027344,197*x1**2/100 + 197*x2**2/100
+2d_poly_1 (E1),LP-CEGIS-SR,success,0.10538959503173828,x1**2/100 + x2**2/100
+2d_poly_1 (E1),Z3-CEGIS,success,7.290034532546997,47*x1**2/50 + 47*x2**2/50
+2d_poly_1 (E1),Z3-CEGIS-SR,success,2.527552366256714,x1**2 + x2**2
+2d_poly_2 (E2),Z3-Complete-SR,success,0.36319851875305176,x1**2 + x2**2
+2d_poly_2 (E2),LP-CEGIS,success,0.11561989784240723,x1**2/25 + x2**2/25
+2d_poly_2 (E2),LP-CEGIS-SR,success,0.10445904731750488,x1**2/25 + x2**2/25
+2d_poly_2 (E2),Z3-CEGIS,timeout,85.16476225852966,
+2d_poly_2 (E2),Z3-CEGIS-SR,success,2.7613508701324463,x1**2 + x2**2
+2d_poly_3 (E3),Z3-Complete-SR,success,0.3621218204498291,x1**2/3 + x2**2
+2d_poly_3 (E3),LP-CEGIS,success,0.10578393936157227,x1**2/20 + 3*x2**2/20
+2d_poly_3 (E3),LP-CEGIS-SR,success,0.13570642471313477,37*x1**2/75 + 37*x2**2/25
+2d_poly_3 (E3),Z3-CEGIS,timeout,73.47890400886536,
+2d_poly_3 (E3),Z3-CEGIS-SR,success,2.3907361030578613,x1**2/3 + x2**2
+2d_poly_4 (E4),Z3-Complete-SR,success,0.34097766876220703,x1**2 + x2**2
+2d_poly_4 (E4),LP-CEGIS,success,0.09401917457580566,x1**2/100 + x2**2/100
+2d_poly_4 (E4),LP-CEGIS-SR,success,0.09607696533203125,x1**2/2 + x2**2/2
+2d_poly_4 (E4),Z3-CEGIS,timeout,78.24772214889526,
+2d_poly_4 (E4),Z3-CEGIS-SR,success,2.359755277633667,x1**2 + x2**2
+3d_lorenz (E5),Z3-Complete-SR,success,0.3753237724304199,10001*x1**2/100000 + x2**2 + x3**2
+3d_lorenz (E5),LP-CEGIS,no solution,0.9113037586212158,
+3d_lorenz (E5),LP-CEGIS-SR,success,0.26091957092285156,21*x1**2/10 + 421*x2**2/20 + 421*x3**2/20
+3d_lorenz (E5),Z3-CEGIS,timeout,103.84507608413696,
+3d_lorenz (E5),Z3-CEGIS-SR,success,32.631566286087036,63033*x1**2/100 + 31933*x2**2/5 + 31933*x3**2/5
+4d_poly (E6),Z3-Complete-SR,timeout,60.428990840911865,
+4d_poly (E6),LP-CEGIS,no solution,0.8707754611968994,
+4d_poly (E6),LP-CEGIS-SR,success,0.17123913764953613,x1**2/100 + x2**4/50 + x3**2/50 + x4**2/100
+4d_poly (E6),Z3-CEGIS,timeout,433.5249056816101,
+4d_poly (E6),Z3-CEGIS-SR,timeout,122.95724320411682,
+6d_poly (E7),Z3-Complete-SR,timeout,60.551769971847534,
+6d_poly (E7),LP-CEGIS,failed (model is not available),60.43768787384033,
+6d_poly (E7),LP-CEGIS-SR,success,0.5167551040649414,x1**2/100 + x2**4/100 + x3**2/50 + x4**2/100 + x5**4/200 + x6**2/100
+6d_poly (E7),Z3-CEGIS,timeout,992.2308692932129,
+6d_poly (E7),Z3-CEGIS-SR,timeout,326.8051071166992,

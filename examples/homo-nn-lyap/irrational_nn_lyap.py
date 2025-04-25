@@ -40,8 +40,7 @@ net, model_path = lyznet.neural_learner(
     loss_mode="Homo_Lyapunov", net_type="Homo")
 
 
-c1_V, c2_V = lyznet.neural_verifier(system, net, 
-                                    net_type="Homo", verifier="Homo")
+lyznet.neural_verifier(system, net, net_type="Homo", verifier="Homo")
 
 
 lyznet.plot_V(system, net, model_path, c1_V=0.1, c2_V=0.7, phase_portrait=True)

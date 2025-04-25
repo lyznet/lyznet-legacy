@@ -5,8 +5,12 @@ import torch
 import torch.nn as nn
 from tqdm import tqdm
 import numpy as np
+import sympy as sp
+
+import itertools
 
 import lyznet
+import math 
 
 # Check if CUDA is available
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -42,7 +46,7 @@ class ReLUNet(nn.Module):
     def forward(self, x):
         for layer in self.layers:
             x = layer(x)
-            x = torch.torch.tanh(x)
+            x = torch.torch.relu(x)
         x = self.final_layer(x)
         return x
 
@@ -109,6 +113,82 @@ class PolyNet(nn.Module):
             x = x.pow(self.deg) 
         x = self.final_layer(x)
         return x
+
+
+class RidgePoly(nn.Module):
+    def __init__(self, num_inputs, degree=2):
+        super(RidgePoly, self).__init__()
+        self.num_ridges = math.comb(num_inputs + degree - 1, degree)
+        self.ridge_directions = nn.Parameter(
+            torch.randn(self.num_ridges, num_inputs)
+        )
+        self.coefficients = nn.Parameter(torch.randn(self.num_ridges))
+        self.degree = degree
+
+    def forward(self, x):
+        ridge_outputs = torch.matmul(x, self.ridge_directions.T).pow(self.degree)
+        return torch.matmul(ridge_outputs, self.coefficients).view(-1, 1)
+
+
+class DirectPoly(nn.Module):
+    def __init__(self, num_inputs, lowest_degree=0, highest_degree=2):
+        super(DirectPoly, self).__init__()
+        self.num_inputs = num_inputs
+        self.lowest_degree = lowest_degree
+        self.highest_degree = highest_degree
+        self.terms = [
+            degree_tuple for degree_tuple in itertools.product(
+                *[range(0, self.highest_degree + 1) for _ in range(num_inputs)]
+            )
+            if self.lowest_degree <= sum(degree_tuple) <= self.highest_degree
+        ]
+        self.coefficients = nn.Parameter(torch.randn(len(self.terms), dtype=torch.float32))
+
+    def forward(self, x):
+        batch_size = x.shape[0]
+        x_powers = torch.stack([
+            torch.prod(x ** torch.tensor(powers, dtype=x.dtype, device=x.device), dim=1)
+            for powers in self.terms
+        ], dim=1)
+        poly_output = x_powers @ self.coefficients
+        return poly_output.view(batch_size, 1)
+
+
+class FuncListNet(nn.Module):
+    def __init__(self, torch_func_list):
+        super(FuncListNet, self).__init__()
+
+        # self.coeffs = nn.ParameterList([
+        #     nn.Parameter(torch.tensor(1.0)) for _ in torch_func_list
+        # ])
+
+        self.coeffs = nn.ParameterList([
+            nn.Parameter(torch.randn(1)) for _ in torch_func_list
+        ])
+
+        self.torch_func_list = torch_func_list
+
+    def forward(self, x):
+        terms = [coeff * func(x) for coeff, func in zip(self.coeffs, 
+                                                        self.torch_func_list)]
+        V = sum(terms)
+        return V.view(-1, 1)
+
+
+class LogPolyNet(nn.Module):
+    def __init__(self, num_inputs, a_layers=2, b_layers=2, width=10, 
+                 a_deg=2, b_deg=2, zero_bias=False):
+        super(LogPolyNet, self).__init__()
+        self.a_poly = PolyNet(num_inputs, num_layers=a_layers, width=width, 
+                              deg=a_deg, zero_bias=zero_bias)
+        self.b_poly = PolyNet(num_inputs, num_layers=b_layers, width=width, 
+                              deg=b_deg, zero_bias=zero_bias)
+
+    def forward(self, x):
+        a_x = self.a_poly(x)
+        b_x = self.b_poly(x)
+        output = torch.log(1 + torch.relu(a_x)) + b_x
+        return output
 
 
 class PosNet(torch.nn.Module):
@@ -253,18 +333,21 @@ def Zubov_loss(x, net, system, mu=0.1, beta=1.0, c1=0.01, c2=1,
     else:
         pde_loss = (V_dot + mu * norm_sq * (1-V) * (1+V))**2 
 
+    V_grad_zero = torch.autograd.grad(V_zero.sum(), zero_tensor, 
+                                      create_graph=True)[0]
+
     loss = ( 
             pde_loss  
             # + lower_bound 
             # + upper_bound 
-            # + hessian_loss
+            + (V_grad_zero**2).sum() 
             + V_zero**2 
            ).mean()
     
     return loss
 
 
-def DTS_Zubov_loss(x, net, system, mu=0.2, dt=3e-3):
+def DTS_Zubov_loss(x, net, system, v_max=None, h=None):
     # Learning Lyapunov function that characertizes maximal ROA
     x.requires_grad = True
     zero_tensor = torch.zeros_like(x[0]).unsqueeze(0).to(device)
@@ -278,8 +361,20 @@ def DTS_Zubov_loss(x, net, system, mu=0.2, dt=3e-3):
     V_next = net(f_tensor).squeeze()
     V_diff = V_next - V
     norm_sq = (x**2).sum(dim=1)
+
+    if v_max is not None: 
+        mu = 40/v_max
     
-    difference_loss = (V_diff + (torch.exp(mu*dt*norm_sq)-1) * (1-V))**2
+    # difference_loss = (V_diff + (torch.exp(mu*norm_sq)-1) * (1-V))**2
+
+    if h is None:
+        xi_values = 1 - torch.exp(-mu * norm_sq)
+    else:
+        h_values = h(x)
+        gamma = torch.where(h_values < 1, 1 + 1 / (1 - h_values), torch.ones_like(h_values))
+        xi_values = torch.where(h_values < 1, 1 - torch.exp(-mu * norm_sq * gamma), torch.ones_like(h_values))
+
+    difference_loss = (V_diff + xi_values * (1 - V))**2
 
     loss = ( 
             difference_loss  
@@ -367,6 +462,7 @@ def Lyapunov_loss(x, net, system, mu=0.1):
     # Learning a Lyapunov function on a region of interest (inside maximal ROA)
     x.requires_grad = True
     zero_tensor = torch.zeros_like(x[0]).unsqueeze(0).to(device)
+    zero_tensor.requires_grad = True
     V_zero = net(zero_tensor)
     V = net(x).squeeze()
     V_grad = torch.autograd.grad(V.sum(), x, create_graph=True)[0]
@@ -377,156 +473,134 @@ def Lyapunov_loss(x, net, system, mu=0.1):
     V_dot = (V_grad * f_tensor).sum(dim=1)
     norm_sq = (x**2).sum(dim=1)
 
+    V_grad_zero = torch.autograd.grad(V_zero.sum(), zero_tensor, 
+                                      create_graph=True)[0]
+
     loss = (
+            # torch.relu(V_dot)**2 
             torch.relu(V_dot + mu * norm_sq)**2 
             + V_zero**2 
+            + (V_grad_zero**2).sum() 
            ).mean()
 
     return loss
 
 
-# def Lyapunov_control_loss(x, net, system, mu=0.1, f_torch=None, g_torch=None):
-#     # Learning control Lyapunov function using Lyapunov PDI
-#     x.requires_grad = True
-#     zero_tensor = torch.zeros_like(x[0]).unsqueeze(0).to(x.device)
-#     zero_tensor.requires_grad = True
-#     V_zero = net(zero_tensor)
-#     V = net(x).squeeze()
-#     V_grad = torch.autograd.grad(V.sum(), x, create_graph=True)[0]
+def Lyapunov_barrier_loss(x, net, system, B_func_torch, c_B, deg_B, mu=0.1):
+    x.requires_grad = True
+    zero_tensor = torch.zeros_like(x[0]).unsqueeze(0).to(x.device)
+    V_zero = net(zero_tensor)
+    V = net(x).squeeze()
+    V_grad = torch.autograd.grad(V.sum(), x, create_graph=True)[0]
 
-#     # Compute dynamics
-#     if f_torch is None: 
-#         f_values = evaluate_dynamics(system.f_torch, x)
-#         f_tensor = torch.stack(f_values, dim=1)
-#     else: 
-#         f_tensor = f_torch(x)
+    # Evaluate the system dynamics
+    f_values = evaluate_dynamics(system.f_torch, x)
+    f_tensor = torch.stack(f_values, dim=1)
 
-#     if g_torch is None:
-#         g_torch = system.g_torch
+    V_dot = (V_grad * f_tensor).sum(dim=1)
+    norm_sq = (x**2).sum(dim=1)
 
-#     g_values = g_torch(x)
+    B_x = B_func_torch(*[x[:, i] for i in range(x.shape[1])])
 
-#     N = x.shape[0]
-#     R_inv_torch = torch.tensor(
-#         np.linalg.inv(system.R), dtype=torch.float32
-#     ).repeat(N, 1, 1)
+    # Enforce the boundary condition V>=1 when B_x>=c_B
+    boundary_condition_1 = torch.relu(1 - V) * torch.relu(B_x - c_B)
 
-#     g_torch_value = g_torch(x).transpose(1, 2)
+    # Enforce the Lyapunov condition only when B(x) < c_B
+    # a Zubov-type term (1-V) is added to smoothening the transition
+    lyapunov_condition = (torch.relu(V_dot + mu * norm_sq * (1 - V)) * 
+                          torch.relu(c_B - B_x))
 
-#     u_values = -0.5 * torch.bmm(
-#         torch.bmm(R_inv_torch, g_torch_value), V_grad.unsqueeze(2)
-#     )
+    # Enforce V(x) = 1 when B(x) = c_B; 
+    # collocation points on B(x) = c_B are obtained by scaling x using homo_deg
+    scaling_factor = (c_B / B_x)**(1 / deg_B)
+    x_scaled = x * scaling_factor.unsqueeze(1)
+    V_cB = net(x_scaled).squeeze()
+    boundary_condition_2 = (V_cB - 1)
 
-#     f_term = f_tensor
-#     gu_term = torch.bmm(g_values, u_values).squeeze()
-#     f_u_values = f_term + gu_term
+    # Combined loss
+    loss = (
+        lyapunov_condition**2 + V_zero**2 
+        + boundary_condition_1**2 
+        + boundary_condition_2**2
+    ).mean()
 
-#     Q_torch = torch.tensor(system.Q, dtype=torch.float32).repeat(N, 1, 1)
-#     R_torch = torch.tensor(system.R, dtype=torch.float32).repeat(N, 1, 1)
+    return loss
 
-#     u_cost = torch.bmm(
-#         torch.bmm(u_values.transpose(1, 2), R_torch), u_values
-#     ).squeeze()
 
-#     x_unsqueezed = x.unsqueeze(2)
-#     x_cost = torch.bmm(
-#         torch.bmm(x_unsqueezed.transpose(1, 2), Q_torch), x_unsqueezed
-#     ).squeeze()
-
-#     omega = u_cost + x_cost
-#     V_dot = (V_grad * f_u_values).sum(dim=1)
-
-#     # print("V_dot: ", V_dot.shape)
-#     # print("omega: ", omega.shape)
-
-#     # pdi_loss = torch.relu(V_dot + 0.01*omega)
-
-#     norm_sq = (x**2).sum(dim=1)
-#     pdi_loss = torch.relu(V_dot + 0.01*norm_sq)
-
-#     positivity_loss = torch.relu(-V + 0.01*norm_sq)
-
-#     loss = (
-#         pdi_loss**2 
-#         + positivity_loss**2
-#         + V_zero**2
-#     ).mean()
+def Lyapunov_control_barrier_loss(x, net, system, f_torch, g_torch,
+                                  B_func_torch, c_B, deg_B, mu=0.1):
+    x.requires_grad = True
+    zero_tensor = torch.zeros_like(x[0]).unsqueeze(0).to(x.device)
+    V_zero = net(zero_tensor)
+    V = net(x).squeeze()
     
-#     return loss
+    # Compute V gradient
+    V_grad = torch.autograd.grad(V.sum(), x, create_graph=True)[0]
 
+    f_values = evaluate_dynamics(system.f_torch, x)
+    f_tensor = torch.stack(f_values, dim=1)
 
-# def Lyapunov_control_loss(x, net, system, f_torch=None, g_torch=None): 
-#     # training a CLF using Sontag's universal formula for stabilizing
-#     x.requires_grad = True
-#     if f_torch is None: 
-#         f_values = evaluate_dynamics(system.f_torch, x)
-#         f_tensor = torch.stack(f_values, dim=1)
-#     else: 
-#         f_tensor = f_torch(x)
-#     # print("f_tensor: ", f_tensor.shape)
+    g_values = g_torch(x)
+    g_torch_value = g_torch(x).transpose(1, 2)
 
-#     if g_torch is None:
-#         g_torch = system.g_torch
-#     g_values = g_torch(x)
-#     # print("g_values: ", g_values.shape)
-#     g_transposed = g_values.transpose(1, 2)
+    N = x.shape[0]
+    R_inv_torch = torch.tensor(
+        np.linalg.inv(system.R), dtype=torch.float32
+    ).repeat(N, 1, 1)
 
-#     zero_tensor = torch.zeros_like(x[0]).unsqueeze(0).to(device)
-#     V_zero = net(zero_tensor)
-#     V = net(x).squeeze()
-#     V_grad = torch.autograd.grad(V.sum(), x, create_graph=True, 
-#                                  retain_graph=True)[0]
-#     V_grad_unsqueezed = V_grad.unsqueeze(-1)
-#     # print("V_grad: ", V_grad.shape)    
+    # Compute u using the original formula
+    u_values = -0.5 * torch.bmm(
+        torch.bmm(R_inv_torch, g_torch_value), V_grad.unsqueeze(2)
+    )
 
-#     a_x = torch.sum(V_grad * f_tensor, dim=1)
-#     # print("a_x: ", a_x.shape)
-    
-#     b_x = torch.bmm(g_transposed, V_grad_unsqueezed).squeeze(-1)
-#     # print("b_x: ", b_x.shape)
+    # Compute g(x) * u
+    gu_term = torch.bmm(g_values, u_values).squeeze()
 
-#     b_x_norm_squared = torch.sum(b_x ** 2, dim=1, keepdim=True)
-#     b_x_norm_fourth = b_x_norm_squared ** 2
+    f_u_values = f_tensor + gu_term
 
-#     threshold = 1e-8
-#     mask = b_x_norm_squared > threshold
+    # Lyapunov derivative under control
+    V_dot = (V_grad * f_u_values).sum(dim=1)
 
-#     u_sontag = torch.zeros_like(b_x)
+    # Compute B(x)
+    B_x = B_func_torch(*[x[:, i] for i in range(x.shape[1])])
 
-#     # Apply the mask directly with operations
-#     masked_a_x = a_x[mask.squeeze(-1)]
-#     masked_b_x = b_x[mask.squeeze(-1)]
-#     masked_b_x_norm_squared = b_x_norm_squared[mask].squeeze(-1)
-#     masked_b_x_norm_fourth = b_x_norm_fourth[mask].squeeze(-1)
+    # Boundary condition: V >= 1 when B(x) >= c_B
+    boundary_condition_1 = torch.relu(1 - V) * torch.relu(B_x - c_B)
 
-#     u_sontag_temp = - (masked_a_x + torch.sqrt(masked_a_x**2 
-#                        + masked_b_x_norm_fourth)) / masked_b_x_norm_squared
+    # Lyapunov condition: V_dot <= mu * norm_sq * (1 - V)
+    # (1 - V) is a Zubov-type term to ensure a smooth transition to boundary 
+    norm_sq = (x ** 2).sum(dim=1)
+    lyapunov_condition = (torch.relu(V_dot + mu * norm_sq * (1 - V)) 
+                          * torch.relu(c_B - B_x))
 
-#     u_sontag[mask.squeeze(-1)] = u_sontag_temp[:, None] * masked_b_x
-#     # print("u_sontag:", u_sontag.shape)
+    # Enforce V(x) = 1 when B(x) = c_B 
+    scaling_factor = (c_B / B_x).pow(1 / deg_B)
+    x_scaled = x * scaling_factor.unsqueeze(1)
+    V_cB = net(x_scaled).squeeze()
+    boundary_condition_2 = (V_cB - 1)
 
-#     f_u_values = f_tensor + torch.bmm(
-#         g_values, u_sontag.unsqueeze(2)
-#         ).squeeze()
-#     # print("f_u: ", f_u_values.shape)
+    # Combined loss
+    loss = (
+        lyapunov_condition**2 + V_zero**2 +
+        boundary_condition_1**2 + boundary_condition_2**2
+    ).mean()
 
-#     V_dot = (V_grad * f_u_values).sum(dim=1)
-#     # print("V_dot", V_dot.shape)
-
-#     norm_sq = (x**2).sum(dim=1)
-    
-#     loss = (
-#             torch.relu(V_dot + 0.01*norm_sq)**2 
-#             + torch.relu(-V + 0.01*norm_sq)**2 
-#             + V_zero**2 
-#            ).mean()
-
-#     return loss
+    return loss
 
 
 def Lyapunov_control_loss(x, net, system, f_torch=None, g_torch=None):
     # Training a CLF using Sontag's universal formula for stabilizing
+
     x.requires_grad = True
+    
+    epsilon = 1e-3
+    # Generate random scaling factor
+    u = torch.rand(x.shape[0], 1).to(x.device) * (1 - epsilon) + epsilon
+    c = 1 / (1 - u)  # Apply the transformation to get c in (0, infinity)
+
+    # Apply scaling to x
+    x = c * x  # Scale x by the random factor c
+
     if f_torch is None:
         f_values = evaluate_dynamics(system.f_torch, x)
         f_tensor = torch.stack(f_values, dim=1)
@@ -582,6 +656,47 @@ def Lyapunov_control_loss(x, net, system, f_torch=None, g_torch=None):
         torch.relu(V_dot + 0.01 * norm_sq) ** 2
         + torch.relu(-V + 0.01 * norm_sq) ** 2
         + V_zero ** 2
+    ).mean()
+
+    return loss
+
+
+def LogPoly_Lyapunov_loss(x, net, system, mu=0.1):
+    x.requires_grad = True
+    zero_tensor = torch.zeros_like(x[0]).unsqueeze(0).to(device)
+    zero_tensor.requires_grad = True
+    
+    # Evaluate V, V_grad, a(x), b(x) and their gradients at origin
+    V_zero = net(zero_tensor)
+    V = net(x).squeeze()
+    V_grad = torch.autograd.grad(V.sum(), x, create_graph=True)[0]
+
+    f_values = evaluate_dynamics(system.f_torch, x)
+    f_tensor = torch.stack(f_values, dim=1)
+    V_dot = (V_grad * f_tensor).sum(dim=1)
+    norm_sq = (x**2).sum(dim=1)
+
+    # Extract `a(x)` and `b(x)` from `LogPolyNet`
+    a_x = net.a_poly(x).squeeze()
+    b_x = net.b_poly(x).squeeze()
+    
+    # Calculate gradients of `a(x)` and `b(x)` at origin
+    a_zero = net.a_poly(zero_tensor)
+    b_zero = net.b_poly(zero_tensor)
+    a_grad_zero = torch.autograd.grad(a_zero.sum(), zero_tensor, create_graph=True)[0]
+    b_grad_zero = torch.autograd.grad(b_zero.sum(), zero_tensor, create_graph=True)[0]
+    
+    # Loss terms
+    nonnegative_a_penalty = torch.relu(-a_x)**2  
+    nonnegative_b_penalty = torch.relu(-b_x)**2  
+    grad_penalty = (a_grad_zero**2).sum() + (b_grad_zero**2).sum()  
+    
+    loss = (
+        torch.relu(V_dot + mu * norm_sq)**2 
+        + V_zero**2 
+        + nonnegative_a_penalty**2
+        + nonnegative_b_penalty**2
+        + grad_penalty 
     ).mean()
 
     return loss
@@ -1233,7 +1348,8 @@ def HJB_loss(x, net, system, omega=None, u_func=None,
 
 def loss_function_selector(loss_mode, net, x, system, data_tensor, 
                            v_max, transform, omega, u_func, f_torch, g_torch, 
-                           R_inv, K, V_clf, V_net, c2_V, u_net):
+                           R_inv, K, V_clf, V_net, c2_V, u_net,
+                           B_func, c_B, deg_B, h):
     if loss_mode == 'Zubov':
         loss = Zubov_loss(x, net, system, v_max=v_max, transform=transform)
         if data_tensor is not None:
@@ -1243,7 +1359,7 @@ def loss_function_selector(loss_mode, net, x, system, data_tensor,
             loss += data_loss
 
     elif loss_mode == 'DTS_Zubov':
-        loss = DTS_Zubov_loss(x, net, system) 
+        loss = DTS_Zubov_loss(x, net, system, v_max, h) 
         if data_tensor is not None:
             data_loss = torch.mean(
                 (net(data_tensor[0]) - data_tensor[1])**2
@@ -1261,9 +1377,16 @@ def loss_function_selector(loss_mode, net, x, system, data_tensor,
     elif loss_mode == 'Lyapunov':
         loss = Lyapunov_loss(x, net, system)
 
+    elif loss_mode == 'Lyapunov_barrier':
+        loss = Lyapunov_barrier_loss(x, net, system, B_func, c_B, deg_B)
+
     elif loss_mode == 'Lyapunov_Control':
         loss = Lyapunov_control_loss(x, net, system, f_torch=f_torch,
                                      g_torch=g_torch)        
+
+    elif loss_mode == 'Lyapunov_control_barrier':
+        loss = Lyapunov_control_barrier_loss(x, net, system, f_torch, g_torch,
+                                             B_func, c_B, deg_B)
 
     elif loss_mode == 'Lyapunov_PDE':
         loss = Lyapunov_PDE_loss(x, net, system, omega)
@@ -1274,6 +1397,12 @@ def loss_function_selector(loss_mode, net, x, system, data_tensor,
 
     elif loss_mode == 'Homo_Lyapunov':
         loss = Homo_Lyapunov_loss(x, net, system)
+
+    elif loss_mode == 'LogPoly_Lyapunov':
+        if not isinstance(net, LogPolyNet):
+            print("Warning: `LogPoly_Lyapunov_loss` is being used, "
+                  "but `net` is not of type `LogPolyNet`.")
+        loss = LogPoly_Lyapunov_loss(x, net, system)
 
     elif loss_mode == 'Universal_Lyapunov': 
         loss = Universal_Lyapunov_loss(x, net, system)
@@ -1317,7 +1446,8 @@ def loss_function_selector(loss_mode, net, x, system, data_tensor,
 
 
 def generate_model_path(system, data, N, max_epoch, 
-                        layer, width, lr, loss_mode, net_type):
+                        layer, width, lr, loss_mode, net_type, poly_deg,
+                        zero_bias, max_poly_deg, min_poly_deg):
     if not os.path.exists('results'):
         os.makedirs('results')
     base_path = (
@@ -1325,10 +1455,19 @@ def generate_model_path(system, data, N, max_epoch,
         f"_loss={loss_mode}_N={N}_epoch={max_epoch}_layer={layer}"
         f"_width={width}_lr={lr}"
     )
+    flat_base_path = (
+        f"results/{system.name}"
+        f"_loss={loss_mode}_N={N}_epoch={max_epoch}_lr={lr}"
+    )
     if data is not None:
         num_data_points = data.shape[0]
         base_path = f"{base_path}_data={num_data_points}"
-    if net_type is not None:
+    if net_type == "Poly":
+        base_path = (
+            f"{base_path}_net={net_type}_activation_deg_{poly_deg}"
+            f"_zero_bias_{zero_bias}"
+        )
+    elif net_type is not None:
         base_path = f"{base_path}_net={net_type}"
     
     return f"{base_path}.pt"
@@ -1337,7 +1476,7 @@ def generate_model_path(system, data, N, max_epoch,
 def training_loop(system, net, x_train, optimizer, data_tensor, max_epoch, 
                   batch_size, loss_mode, v_max, transform, omega, u_func,
                   f_torch, g_torch, R_inv, K, V_clf, V_net, c2_V, u_net,
-                  optimizer_u):
+                  optimizer_u, B_func, c_B, deg_B, h):
     num_samples = x_train.shape[0]
     num_batches = num_samples // batch_size
 
@@ -1366,7 +1505,8 @@ def training_loop(system, net, x_train, optimizer, data_tensor, max_epoch,
                                           system, data_tensor, 
                                           v_max, transform, omega, u_func,
                                           f_torch, g_torch, R_inv, K, V_clf,
-                                          V_net, c2_V, u_net)
+                                          V_net, c2_V, u_net, B_func, c_B, 
+                                          deg_B, h)
 
             optimizer.zero_grad()
             if optimizer_u is not None:
@@ -1400,10 +1540,21 @@ def neural_learner(system, data=None, loss_mode='Zubov', layer=3, width=10,
                    f_torch=None, g_torch=None, R_inv=None, K=None,
                    initial_net=None, homo_deg=1, V_clf=None, 
                    V_net=None, c2_V=None, u_net=None, homo_deg_u=1, 
-                   poly_deg=2): 
+                   poly_deg=2, B_func=None, c_B=None, deg_B=2, 
+                   zero_bias=True, min_poly_deg=2, max_poly_deg=2,
+                   a_layers=2, b_layers=2, a_deg=2, b_deg=2,
+                   lyap_template=None, h=None): 
     
     domain = system.domain
     d = len(system.symbolic_vars)
+
+    # if f_torch and g_torch are not explicitly defined, they are set to be 
+    # automatically generated from the sympy expressions (can be slower)
+    if g_torch is None and system.system_type == 'ControlAffineSystem':
+        g_torch = system.g_torch_vectorized
+
+    if f_torch is None:
+        f_torch = system.f_torch_vectorized
 
     if initial_net is not None:  
         net = initial_net.to(device)
@@ -1412,7 +1563,24 @@ def neural_learner(system, data=None, loss_mode='Zubov', layer=3, width=10,
         net = SimpleNet(d).to(device) 
 
     elif net_type == "Poly":            
-        net = PolyNet(d, layer, width, deg=poly_deg, zero_bias=True).to(device)       
+        net = PolyNet(d, layer, width, deg=poly_deg, 
+                      zero_bias=zero_bias).to(device)       
+
+    elif net_type == "RidgePoly":            
+        net = RidgePoly(d, degree=poly_deg).to(device)       
+
+    elif lyap_template:
+        sympy_func_list, torch_func_list = lyap_template
+        net = FuncListNet(torch_func_list).to(device)
+
+    elif net_type == "DirectPoly":
+        net = DirectPoly(d, lowest_degree=min_poly_deg, 
+                         highest_degree=max_poly_deg).to(device)
+
+    elif net_type == "LogPoly":
+        net = LogPolyNet(d, a_layers=a_layers, b_layers=b_layers, width=width, 
+                         a_deg=a_deg, b_deg=b_deg, 
+                         zero_bias=zero_bias).to(device)
 
     elif net_type == "Homo":
         net = HomoNet(d, layer, width, deg=homo_deg).to(device)
@@ -1444,7 +1612,9 @@ def neural_learner(system, data=None, loss_mode='Zubov', layer=3, width=10,
         net = Net(d, layer, width).to(device)
 
     model_path = generate_model_path(system, data, num_colloc_pts, max_epoch, 
-                                     layer, width, lr, loss_mode, net_type)
+                                     layer, width, lr, loss_mode, net_type,
+                                     poly_deg, zero_bias, max_poly_deg, 
+                                     min_poly_deg)
 
     if u_net is not None:
         net_type = "Homo_u_net"
@@ -1514,7 +1684,14 @@ def neural_learner(system, data=None, loss_mode='Zubov', layer=3, width=10,
     training_loop(system, net, x_train, optimizer, data_tensor, max_epoch, 
                   batch_size, loss_mode, v_max, transform, omega, u_func,
                   f_torch, g_torch, R_inv, K, V_clf, V_net, c2_V, u_net, 
-                  optimizer_u)
+                  optimizer_u, B_func, c_B, deg_B, h)
+
+    if lyap_template:
+        trained_coeffs = {coeff: sp.Rational(round(net.coeffs[i].item(), 2)) for i, coeff in enumerate(sympy_func_list)}
+        V_sympy = sum(trained_coeffs[coeff] * term for coeff, term in zip(trained_coeffs, sympy_func_list))
+        V_sympy = sp.simplify(V_sympy)        
+        print("Lyapunov function learned: ", V_sympy)
+        return V_sympy
 
     print(f"Model trained: {model_path}")
     torch.save(net, model_path)
