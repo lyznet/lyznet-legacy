@@ -1499,7 +1499,7 @@ def training_loop(system, net, x_train, optimizer, data_tensor, max_epoch,
         for i in progress_bar:
             batch_start = i * batch_size
             batch_end = (i + 1) * batch_size
-            x_batch = x_train_shuffled[batch_start:batch_end]
+            x_batch = x_train_shuffled[batch_start:batch_end].to(device)
 
             loss = loss_function_selector(loss_mode, net, x_batch, 
                                           system, data_tensor, 

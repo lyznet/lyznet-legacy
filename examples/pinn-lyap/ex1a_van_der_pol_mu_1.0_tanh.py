@@ -25,6 +25,7 @@ data = lyznet.generate_data(vdp_system, n_samples=3000)
 # # Call the neural lyapunov learner
 net, model_path = lyznet.neural_learner(vdp_system, data=data, lr=0.001, 
                                         layer=2, width=30, 
+                                        batch_size=3000,
                                         num_colloc_pts=300000, max_epoch=20,
                                         loss_mode="Zubov")
 
