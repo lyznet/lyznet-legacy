@@ -20,7 +20,7 @@ Installation and testing were conducted using Python 3 (version 3.7 or higher).
 3. **Install other required packages:**
    You can install the following Python packages using pip:
    ```bash
-   pip install torch numpy scipy sympy matplotlib joblib tqdm
+   pip install torch numpy scipy sympy matplotlib joblib tqdm dreal pandas z3
    ```
    
 ## Usage

@@ -11,7 +11,7 @@ import lyznet
 
 
 plt.rcParams['pdf.fonttype'] = 42
-rc('font', **{'family': 'Linux Libertine O'})
+#rc('font', **{'family': 'Linux Libertine O'})
 plt.rcParams['font.size'] = 24
 plt.rcParams['mathtext.fontset'] = 'stix'
 
