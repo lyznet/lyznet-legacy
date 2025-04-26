@@ -12,10 +12,14 @@ BibTeX:
   booktitle = {IFAC Symposium on Nonlinear Control Systems (NOLCOS)},
   year = {2025},
 }
+```
 
 ## Instructions
 
 Follow the installation instructions on the LyZNet [repository page](https://git.uwaterloo.ca/hybrid-systems-lab/lyznet).
 
-To run the example, execute `python [example_filename].py`, replacing `[example_filename]` with the actual file name.
-
+To run the example, execute:
+```bash
+python [example_filename].py
+```
+replacing `[example_filename]` with the actual file name.
