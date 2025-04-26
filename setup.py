@@ -1,7 +1,7 @@
 from setuptools import setup, find_packages
 
 version = {}
-with open("src/lyznet/__init__.py") as f:
+with open("src/lyznet/_version.py") as f:
     exec(f.read(), version)
 
 setup(

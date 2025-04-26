@@ -1,5 +1,4 @@
-__version__ = "0.25.04.0"
-
+from ._version import __version__
 from .dynamical_system import DynamicalSystem
 from .dynamical_system import ControlAffineSystem
 from .dynamical_system import DiscreteDynamicalSystem
