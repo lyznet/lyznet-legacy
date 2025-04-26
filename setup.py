@@ -1,8 +1,16 @@
 from setuptools import setup, find_packages
 
+version = {}
+with open("src/lyznet/__init__.py") as f:
+    exec(f.read(), version)
+
 setup(
     name='lyznet',
-    version='0.1.0',
+    version=version['__version__'],
+    description='Learning-based analysis, control, and verification toolbox', 
+    author='Jun Liu', 
+    author_email='j.liu@uwaterloo.ca', 
+    license='Apache-2.0', 
     packages=find_packages(where='src'),
     package_dir={'': 'src'},
 )
