@@ -26,17 +26,15 @@ def generate_data(system, n_samples=None, v_max=200,
     T = T
 
     def augmented_dynamics(t, z):
-        # dz_ = [func(*z[:-1]) for func in system.f_numpy]
-        dz_ = list(system.f_numpy(*z[:-1]))
+        # dz_ = list(system.f_numpy(*z[:-1]))
+        dz_ = np.hstack(system.f_numpy(*z[:-1]))
         if omega is not None: 
-            # data generation for Lyapunov equation Dv*f = -omega(x)
-            # Makes it 2D with shape (1, len(z) - 1)
             z_tensor = torch.tensor([z[:-1]], dtype=torch.float32)  
             dz = omega(z_tensor).detach().numpy()
-            # print("dz: ", dz)
         else: 
             dz = sum([s**2 for s in z[:-1]])
-        return dz_ + [dz]
+        # return dz_ + [dz]
+        return np.append(dz_, dz)
 
     def get_train_output(x, z, depth=0):
         # print("x: ", x)

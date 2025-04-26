@@ -28,8 +28,8 @@ net, model_path = lyznet.neural_learner(
     max_epoch=20, loss_mode="Zubov")
 
 # Call the neural lyapunov verifier
-# c1_V, c2_V = lyznet.neural_verifier(vdp_system, net, c2_P)
-c2_V = 0.640625
+c1_V, c2_V = lyznet.neural_verifier(vdp_system, net, c2_P)
+# c2_V = 0.640625
 
 # Compare verified ROA with SOS
 def sos_V(x1, x2):

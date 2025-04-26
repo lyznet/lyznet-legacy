@@ -20,18 +20,18 @@ c1_P = lyznet.local_stability_verifier(vdp_system)
 c2_P = lyznet.quadratic_reach_verifier(vdp_system, c1_P)
 
 # # Generate data (needed for data-augmented learner)
-data = lyznet.generate_data(vdp_system, n_samples=3000, transform="exp")
+data = lyznet.generate_data(vdp_system, n_samples=3000)
 
 # # Call the neural lyapunov learner
 net, model_path = lyznet.neural_learner(vdp_system, data=data, lr=0.001, 
                                         layer=2, width=30, 
                                         num_colloc_pts=300000, max_epoch=20,
-                                        loss_mode="Zubov", transform="exp")
+                                        loss_mode="Zubov")
 
 # Call the neural lyapunov verifier
-# c1_V, c2_V = lyznet.neural_verifier(vdp_system, net, c2_P)
+c1_V, c2_V = lyznet.neural_verifier(vdp_system, net, c2_P)
 
-c2_V = 0.8984375
+# c2_V = 0.8984375
 
 
 # Compare verified ROA with SOS
