@@ -358,6 +358,9 @@ def generate_pmp_data(system, n_samples=None, T=200, N=1000, tol=1e-5, mu=0.1,
     Q = system.Q
     R = system.R
 
+    if not os.path.exists('results'):
+        os.makedirs('results')
+
     t_filename = f"results/{system.name}_pmp_data_{n_samples}_samples.npy"
 
     # If no numerical Jacobians are provided, use symbolic ones

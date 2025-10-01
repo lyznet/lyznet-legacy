@@ -126,64 +126,6 @@ def find_ep(system, method="symbolic", num_attempts=10, u_value=None):
         raise ValueError("Method must be 'symbolic' or 'numerical'.")
 
 
-# def find_ep(system, method="symbolic", num_attempts=10):
-#     """
-#     Find equilibrium points of a dynamical system using its domain.
-    
-#     Parameters:
-#     - system: DynamicalSystem, the system for which to find equilibrium points
-#     - method: str, "symbolic" or "numerical"
-#     - num_attempts: int, number of random initial guesses for numerical method
-    
-#     Returns:
-#     - list of equilibrium points as lists of floats
-#     """
-#     f = system.symbolic_f
-#     symbolic_vars = system.symbolic_vars
-#     domain = system.domain
-
-#     if method == "symbolic":
-#         try:
-#             solutions = sympy.solve(f, symbolic_vars, dict=True)
-#             if not solutions:
-#                 raise ValueError("No symbolic solutions found. Switching to numerical solving.")
-#             return [[float(sol[var]) for var in symbolic_vars] for sol in solutions]
-#         except (NotImplementedError, ValueError) as e:
-#             print(f"Symbolic solving failed: {e}. Proceeding with numerical solving.")
-#             method = "numerical"
-
-#     if method == "numerical":
-#         if domain is None:
-#             raise ValueError("Domain must be specified for numerical method.")
-
-#         # Convert sympy expressions to numerical functions
-#         f_numeric = sympy.lambdify(symbolic_vars, f, modules='numpy')
-        
-#         def wrapped_f_numeric(x):
-#             return numpy.squeeze(f_numeric(*x))  # Unpack array into individual arguments
-        
-#         equilibrium_points = []
-
-#         for _ in range(num_attempts):
-#             # Generate random initial guess within the domain
-#             initial_guess = numpy.array([numpy.random.uniform(d[0], d[1]) for d in domain])
-            
-#             # Solve using a numerical root finder
-#             sol = scipy.optimize.root(wrapped_f_numeric, initial_guess)
-            
-#             if sol.success:
-#                 eq_point = numpy.round(sol.x, decimals=6).tolist()
-#                 # Check if the solution is within the domain and unique
-#                 if all(d[0] <= val <= d[1] for val, d in zip(eq_point, domain)):
-#                     if eq_point not in equilibrium_points:
-#                         equilibrium_points.append(eq_point)
-        
-#         return equilibrium_points
-
-#     else:
-#         raise ValueError("Method must be 'symbolic' or 'numerical'.")
-
-
 def is_controllable(A, B):
     n = A.shape[0]
     controllability_matrix = B
@@ -798,6 +740,157 @@ def get_controller_from_ELM_dreal(weights, bias, beta, R_inv_sym, g_matrix,
     return u_matrix_sympy
 
 
+# def make_patched_clbf_numpy(V_numpy, H_numpy, eps, scale):
+#     assert 0.0 < eps < 1.0
+#     inv_eps2 = 1.0 / (eps * eps)
+
+#     def _stack_inputs(*args):
+#         # Accept (N,d) or (x1, x2, ..., xd)
+#         if len(args) == 1:
+#             return numpy.atleast_2d(args[0])
+#         return numpy.column_stack([numpy.asarray(a).ravel() for a in args])
+
+#     def _call_vec(func, X):
+#         """Call func on X (N,d) even if func expects separate coords."""
+#         try:
+#             y = func(X)  # funcs that already accept (N,d)
+#         except TypeError:
+#             # funcs like sympy.lambdify expecting (x1, x2, ...)
+#             cols = [X[:, i] for i in range(X.shape[1])]
+#             y = func(*cols)
+#         return numpy.asarray(y, dtype=float).reshape(-1)
+
+#     def bump_of_H(H):
+#         b = numpy.zeros_like(H)
+#         mid = (H > 1.0 - eps) & (H < 1.0)
+#         t = (eps * eps) - (H - 1.0) ** 2
+#         b[mid] = numpy.exp(-1.0 / t[mid] + inv_eps2)
+#         b[H >= 1.0] = 1.0
+#         return b
+
+#     def W_numpy(*args):
+#         X = _stack_inputs(*args)         # (N,d)
+#         H = _call_vec(H_numpy, X)        # (N,)
+#         V2 = scale * _call_vec(V_numpy, X)
+#         b = bump_of_H(H)
+#         return (1.0 - b) * V2 + b * H    # (N,)
+
+#     return W_numpy
+
+
+def make_patched_clbf_numpy(V_numpy, H_numpy, eps, scale, grad_V_numpy=None, grad_H_numpy=None):
+    """
+    Build patched CLBF W = (1-b)*scale*V + b*H with C^1 bump b(H).
+    If grad_V_numpy and grad_H_numpy are provided, also returns grad_W_numpy.
+
+    grad_* callables should accept (N,d) or (x1,...,xd) and return shape (N,d) (or a tuple/list of d arrays).
+    """
+    import numpy as np
+    assert 0.0 < eps < 1.0
+    inv_eps2 = 1.0 / (eps * eps)
+
+    def _stack_inputs(*args):
+        if len(args) == 1:
+            return np.atleast_2d(args[0])
+        return np.column_stack([np.asarray(a).ravel() for a in args])
+
+    def _call_vec(func, X):
+        try:
+            y = func(X)
+        except TypeError:
+            cols = [X[:, i] for i in range(X.shape[1])]
+            y = func(*cols)
+        return np.asarray(y, dtype=float).reshape(-1)
+
+    def _call_grad(func, X):
+        """Normalize grad outputs to shape (N,d)."""
+        try:
+            G = func(X)  # (N,d) or (d,) for single point
+            G = np.asarray(G, dtype=float)
+            if G.ndim == 1:
+                # Could be (d,) at a single point; expand to (1,d)
+                G = G.reshape(1, -1)
+            elif G.shape[0] != X.shape[0] and G.shape[1] == X.shape[0]:
+                G = G.T
+            return G
+        except TypeError:
+            cols = [X[:, i] for i in range(X.shape[1])]
+            parts = func(*cols)  # tuple/list of d arrays
+            parts = [np.asarray(p, dtype=float).reshape(-1) for p in parts]
+            return np.column_stack(parts)
+
+    def bump_of_H(H):
+        b = np.zeros_like(H)
+        mid = (H > 1.0 - eps) & (H < 1.0)
+        t = (eps * eps) - (H - 1.0) ** 2
+        b[mid] = np.exp(-1.0 / t[mid] + inv_eps2)
+        b[H >= 1.0] = 1.0
+        return b
+
+    def grad_b_of_H(H, gradH):
+        """
+        ∇b = b * [ 2(1 - H) / (eps^2 - (H-1)^2)^2 ] * ∇H  on 1-eps < H < 1, else 0.
+        """
+        N, d = gradH.shape
+        gb = np.zeros((N, d), dtype=float)
+        mid = (H > 1.0 - eps) & (H < 1.0)
+        if np.any(mid):
+            t = (eps * eps) - (H[mid] - 1.0) ** 2
+            b_mid = np.exp(-1.0 / t + inv_eps2)
+            coef = b_mid * (2.0 * (1.0 - H[mid]) / (t * t))  # shape (K,)
+            gb[mid, :] = coef[:, None] * gradH[mid, :]
+        return gb
+
+    def W_numpy(*args):
+        X = _stack_inputs(*args)          # (N,d)
+        H = _call_vec(H_numpy, X)         # (N,)
+        V = _call_vec(V_numpy, X)         # (N,)
+        V2 = scale * V
+        b = bump_of_H(H)                  # (N,)
+        return (1.0 - b) * V2 + b * H     # (N,)
+
+    if grad_V_numpy is None or grad_H_numpy is None:
+        return W_numpy
+
+    def grad_W_numpy(*args):
+        """
+        ∇W = b ∇H + (1-b) ∇(scale V) + (H - scale V) ∇b.  :contentReference[oaicite:0]{index=0}
+        """
+        X = _stack_inputs(*args)                 # (N,d)
+        H = _call_vec(H_numpy, X)                # (N,)
+        V = _call_vec(V_numpy, X)                # (N,)
+        V2 = scale * V
+        b = bump_of_H(H)                         # (N,)
+        gH = _call_grad(grad_H_numpy, X)         # (N,d)
+        gV = _call_grad(grad_V_numpy, X) * scale # (N,d)
+        gb = grad_b_of_H(H, gH)                  # (N,d)
+        # b ∇H + (1-b) ∇V2 + (H - V2) ∇b
+        return (b[:, None] * gH) + ((1.0 - b)[:, None] * gV) + ((H - V2)[:, None] * gb)
+
+    return W_numpy, grad_W_numpy
+    
+
+# def make_patched_clbf_torch(V_torch, H_torch, eps, scale):
+#     assert 0.0 < eps < 1.0
+#     inv_eps2 = 1.0 / (eps * eps)
+
+#     def bump_of_H(H):
+#         b = torch.zeros_like(H)
+#         mid = (H > 1.0 - eps) & (H < 1.0)
+#         t = (eps * eps) - (H[mid] - 1.0) ** 2
+#         b[mid] = torch.exp(-1.0 / t + inv_eps2)
+#         b = torch.where(H >= 1.0, torch.ones_like(b), b)
+#         return b
+
+#     def W_torch(X):
+#         H = H_torch(*(X.unbind(-1)))           # scalar per sample
+#         V2 = scale * V_torch(X)
+#         b = bump_of_H(H)
+#         return (1.0 - b) * V2 + b * H
+
+#     return W_torch
+
+
 def get_controller_from_Net_dreal(net, R_inv_sym, g_matrix, symbolic_vars):
     # calculate improved controller from V, f, g for control-affine system
     dreal_vars = [dreal.Variable(str(v)) for v in symbolic_vars]
@@ -909,6 +1002,169 @@ def u_func_numpy_from_sontag_torch(net, system, f_torch=None, g_torch=None):
     return u_func_torch
 
 
+def u_func_numpy_from_sontag_numpy(system, W_numpy, h_fd=1e-6, eps_div=1e-12):
+    """
+    Sontag CLF controller using a NumPy CLF callable W_numpy.
+    Assumes system.f_numpy_vectorized : (N,d)->(N,d)
+            system.g_numpy_vectorized : (N,d)->(N,d,m)
+    Returns u_func(*args) that accepts (N,d) or (x1,x2,...,xd) and returns (N,m).
+    """
+
+    f_numpy = system.f_numpy_vectorized   # do not modify these elsewhere
+    g_numpy = system.g_numpy_vectorized
+
+    def _stack_inputs(*args):
+        if len(args) == 1:
+            return numpy.atleast_2d(numpy.asarray(args[0], float))  # (N,d)
+        return numpy.column_stack([numpy.asarray(a, float).ravel() for a in args])
+
+    def _call_vec(func, X):
+        try:
+            y = func(X)  # funcs that take (N,d)
+        except TypeError:
+            y = func(*[X[:, i] for i in range(X.shape[1])])  # funcs that take (x1,x2,...)
+        return numpy.asarray(y, float).reshape(-1)
+
+    # def grad_W_numpy(X):
+    #     X = numpy.atleast_2d(numpy.asarray(X, float))
+    #     N, d = X.shape
+    #     G = numpy.empty((N, d), float)
+    #     for i in range(d):
+    #         E = numpy.zeros_like(X); E[:, i] = h_fd
+    #         G[:, i] = (_call_vec(W_numpy, X + E) - _call_vec(W_numpy, X - E)) / (2.0 * h_fd)
+    #     return G  # (N,d)
+
+    def grad_W_numpy(X):
+        X = numpy.atleast_2d(numpy.asarray(X, float))
+        N, d = X.shape
+        G = numpy.empty((N, d), float)
+
+        h_base = h_fd  # use your existing arg as the base step
+        E = numpy.zeros_like(X)
+
+        for i in range(d):
+            # per-sample, per-dimension step: scale with |x_i|
+            step_i = h_base * numpy.maximum(1.0, numpy.abs(X[:, i]))
+            E[:, i] = step_i
+            Wp = _call_vec(W_numpy, X + E)
+            Wm = _call_vec(W_numpy, X - E)
+            G[:, i] = (Wp - Wm) / (2.0 * step_i)
+            E[:, i] = 0.0  # reset for next coordinate
+
+        return G  # (N,d)
+
+    def u_func(*args):
+        # Ensure all operands have shapes: gradW (N,d), f_val (N,d), g_val (N,d,m)
+        X = _stack_inputs(*args)                                     # (N,d)
+        N, d = X.shape
+
+        gradW = grad_W_numpy(X)                                      # (N,d)
+
+        f_val = numpy.asarray(f_numpy(X), float)
+        if f_val.ndim == 1:  # (d,) -> (1,d)
+            f_val = f_val.reshape(1, -1)
+        f_val = f_val.reshape(N, d)                                  # (N,d)
+
+        g_val = numpy.asarray(g_numpy(X), float)
+        if g_val.ndim == 2:  # (d,m) -> (1,d,m) -> (N,d,m)
+            g_val = g_val[numpy.newaxis, ...]
+        if g_val.shape[0] != N:
+            g_val = numpy.broadcast_to(g_val, (N,) + g_val.shape[1:])
+        _, _, m = g_val.shape                                        # (N,d,m)
+
+        # Sontag's formula
+        a = numpy.einsum("nd,nd->n", gradW, f_val)                   # (N,)
+        b = numpy.einsum("nd,ndm->nm", gradW, g_val)                 # (N,m)
+        b_ns = numpy.einsum("nm,nm->n", b, b)                        # (N,)
+        denom = b_ns + eps_div
+
+        scalar = - (a + numpy.sqrt(a*a + b_ns*b_ns)) / denom         # (N,)
+        u = scalar[:, None] * b                                      # (N,m)
+        return u
+
+    u_func.is_numpy_func = True
+    return u_func
+
+
+# def u_func_numpy_from_sontag_numpy(system, W_numpy, h_fd=1e-6, eps_div=1e-12):
+#     """
+#     Sontag CLF controller using a *NumPy* CLF callable W_numpy.
+#     Works with system.symbolic_f (d×1) and system.symbolic_g (d×m).
+
+#     Returns: u_func(x) that accepts (N,d) or (x1,x2,...,xd) and returns (N,m)
+#     """
+
+#     # ---- helpers ----
+#     def _stack_inputs(*args):
+#         if len(args) == 1:
+#             return numpy.atleast_2d(args[0]).astype(float)
+#         return numpy.column_stack([numpy.asarray(a, float).ravel() for a in args])
+
+#     def _call_vec(func, X):
+#         try:
+#             y = func(X)
+#         except TypeError:
+#             cols = [X[:, i] for i in range(X.shape[1])]
+#             y = func(*cols)
+#         return numpy.asarray(y, float).reshape(-1)
+
+#     # ---- lambdify f, g to NumPy ----
+#     x_syms = list(system.symbolic_vars)  # (x1,...,xd)
+#     f_syms = list(system.symbolic_f)     # length d
+#     g_syms = numpy.asarray(system.symbolic_g, dtype=object)  # (d×m)
+
+#     f_np_cols = [sympy.lambdify(x_syms, f_syms[i], modules=["numpy"]) for i in range(len(x_syms))]
+#     m = g_syms.shape[1] if g_syms.ndim == 2 else 1
+#     g_np_cols = [[sympy.lambdify(x_syms, g_syms[i, j], modules=["numpy"]) for j in range(m)]
+#                  for i in range(len(x_syms))]
+
+#     def f_numpy(X):
+#         # (N,d)
+#         cols = [f_np_cols[i](*[X[:, k] for k in range(X.shape[1])]) for i in range(X.shape[1])]
+#         return numpy.stack(cols, axis=1).astype(float)  # (N,d)
+
+#     def g_numpy(X):
+#         # (N,d,m)
+#         out = numpy.empty((X.shape[0], X.shape[1], m), dtype=float)
+#         xcols = [X[:, k] for k in range(X.shape[1])]
+#         for i in range(X.shape[1]):
+#             for j in range(m):
+#                 out[:, i, j] = g_np_cols[i][j](*xcols)
+#         return out
+
+#     # ---- gradient of W via central finite differences (vectorized over N, loop over d) ----
+#     def grad_W_numpy(X):
+#         N, d = X.shape
+#         G = numpy.empty((N, d), dtype=float)
+#         for i in range(d):
+#             E = numpy.zeros_like(X)
+#             E[:, i] = h_fd
+#             Wp = _call_vec(W_numpy, X + E)
+#             Wm = _call_vec(W_numpy, X - E)
+#             G[:, i] = (Wp - Wm) / (2.0 * h_fd)
+#         return G  # (N,d)
+
+#     # ---- final controller ----
+#     def u_func(*args):
+#         X = _stack_inputs(*args)              # (N,d)
+#         gradW = grad_W_numpy(X)               # (N,d)
+#         f_val = f_numpy(X)                    # (N,d)
+#         g_val = g_numpy(X)                    # (N,d,m)
+
+#         a = numpy.einsum("nd,nd->n", gradW, f_val)           # (N,)
+#         b = numpy.einsum("nd,ndm->nm", gradW, g_val)         # (N,m)
+#         b_norm_sq = numpy.einsum("nm,nm->n", b, b)           # (N,)
+#         denom = b_norm_sq + eps_div                        # (N,)
+
+#         # Sontag's formula (scalar term times b-vector)
+#         scalar = - (a + numpy.sqrt(a*a + b_norm_sq*b_norm_sq)) / denom   # (N,)
+#         u = (scalar[:, None] * b)                                     # (N,m)
+#         return u
+
+#     u_func.is_numpy_func = True
+#     return u_func
+
+
 def u_func_numpy_from_Zubov_HJB_torch(net, system, g_torch=None, mu=0.1):
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     R_inv_numpy = numpy.linalg.inv(system.R)
@@ -933,6 +1189,71 @@ def u_func_numpy_from_Zubov_HJB_torch(net, system, g_torch=None, mu=0.1):
     return u_func_torch
 
 
+def u_func_numpy_from_CLF_torch(
+    net, system, g_torch=None, clf_gain=1.0, remove_affine_at_origin=False
+):
+    """
+    Returns a NumPy-callable u(x) built from the CLF feedback:
+        u = -0.5 * clf_gain * R^{-1} g(x)^T grad V(x).
+    Shapes:
+      - x: (N, n) or (n,)
+      - g_torch(x): (N, n, m)
+      - grad V: (N, n, 1)
+      - u: (N, m, 1) -> squeezed to (N, m)
+    """
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    if g_torch is None:
+        g_torch = system.g_torch
+
+    R_inv_np = numpy.linalg.inv(system.R)
+    R_inv_th = torch.tensor(R_inv_np, dtype=torch.float32, device=device)  # (m, m)
+
+    # Optionally compute V(0), ∇V(0) once (used only if remove_affine_at_origin)
+    grad0_th = None
+    V0_val = None
+    if remove_affine_at_origin:
+        x0 = torch.zeros((1, len(system.symbolic_vars)), dtype=torch.float32, device=device, requires_grad=True)
+        V0 = net(x0)                         # shape (1,1) or (1,)
+        V0_val = V0.detach().cpu().numpy().item() if V0.numel() == 1 else V0.detach().cpu().numpy().tolist()
+
+        # ∇V(0)
+        (dVdx0,) = torch.autograd.grad(V0.sum(), x0, create_graph=False)
+        grad0_th = dVdx0.view(1, -1, 1).detach()  # (1, n, 1)
+        print("V(0) =", V0_val)
+        print("∇V(0) =", grad0_th.view(-1).cpu().numpy().tolist())
+
+    def u_func_torch(x_numpy):
+        x_th = torch.tensor(x_numpy, dtype=torch.float32, device=device)
+        x_th = torch.atleast_2d(x_th)                     # (N, n)
+        x_th.requires_grad_(True)
+
+        V = net(x_th)                                     # (N,1) or (N,)
+        V = V.view(-1, 1)
+
+        # grad V(x): (N, n, 1)
+        (dVdx,) = torch.autograd.grad(V.sum(), x_th, create_graph=False, retain_graph=False)
+        gradV = dVdx.view(x_th.shape[0], -1, 1)
+
+        if remove_affine_at_origin and grad0_th is not None:
+            gradV = gradV - grad0_th                      # broadcast over batch
+
+        # g(x): (N, n, m)
+        g = g_torch(x_th)                                 # your g_torch returns (N, n, m)
+        if g.dim() == 2:                                  # tolerate legacy (N, n) for m=1
+            g = g.unsqueeze(-1)
+
+        # g^T gradV: (N, m, 1)
+        gt_gradV = torch.bmm(g.transpose(1, 2), gradV)
+
+        # u = -0.5 * clf_gain * R_inv * (g^T gradV): (N, m, 1)
+        u = -0.5 * float(clf_gain) * torch.matmul(R_inv_th, gt_gradV.squeeze(-1).T).T.unsqueeze(-1)
+
+        return u.detach().cpu().numpy().squeeze(-1)
+
+    u_func_torch.is_numpy_func = True
+    return u_func_torch
+    
+
 def closed_loop_system_from_Zubov_HJB(net, system, mu=0.1):
     V_net = extract_sympy_Net(net)
     print("V done")
@@ -956,6 +1277,84 @@ def closed_loop_system_from_Zubov_HJB(net, system, mu=0.1):
     closed_loop_sys = lyznet.DynamicalSystem(f_u, system.domain, sys_name)
     print("closed-loop system formed")
     
+    return closed_loop_sys
+
+
+# def closed_loop_system_from_CLF_controller(net, system, clf_gain=1.0):
+#     # V and ∇V
+#     V = extract_sympy_Net(net)
+#     x = sympy.Matrix(system.symbolic_vars)
+#     gradV = sympy.Matrix([V]).jacobian(x).T  # (n×1)
+
+#     # u = -0.5 * clf_gain * R^{-1} g(x)^T ∇V  → (m×1)
+#     R_inv = sympy.Matrix(system.R).inv()
+#     g = sympy.Matrix(system.symbolic_g)       # (n×m)
+#     lyznet.tik()
+#     u_expr = -sympy.Rational(1, 2) * clf_gain * (R_inv * g.T * gradV)
+#     print("Symbolic expression of u computed!")
+#     lyznet.tok()
+
+#     lyznet.tik()
+#     # f_cl(x) = f(x) + g(x) u(x) (via helper to handle dreal-friendly mult)
+#     f_u = get_closed_loop_f_expr(system.symbolic_f, system.symbolic_g, u_expr, system.symbolic_vars)
+
+#     print("Symbolic expression of f_u computed!")
+#     lyznet.tok()
+
+#     lyznet.tik()
+#     sys_name = f"{system.name}_closed_loop_CLF_gain={clf_gain}"
+#     closed_loop_sys = lyznet.DynamicalSystem(f_u, system.domain, sys_name)
+#     lyznet.tok()
+
+#     return closed_loop_sys
+
+
+def closed_loop_system_from_CLF_controller_dreal(net, system, clf_gain=1.0):
+    print('_' * 50)
+    print("Constructing closed-loop system from CLF controller...")
+    t0 = time.perf_counter(); print("[START] closed_loop_from_CLF (dReal)", flush=True)
+
+    # Symbols
+    x_sy = list(system.symbolic_vars)
+    x_dr = [dreal.Variable(str(v)) for v in x_sy]
+    subs  = dict(zip(x_sy, x_dr))
+
+    # V(x) in SymPy (cheap) → dReal (cheap)
+    V_sy = extract_sympy_Net(net)
+    t1 = time.perf_counter(); print(f"[TIME ] extract V: {t1 - t0:.3f}s", flush=True)
+
+    V_dr = sympy_to_dreal(V_sy, subs)
+
+    # ∇V via dReal (fast) → back to SymPy
+    t = time.perf_counter()
+    gradV_dr = [V_dr.Differentiate(v) for v in x_dr]
+    gradV_sy = sympy.Matrix([dreal_to_sympy(d, x_sy) for d in gradV_dr])  # (n×1)
+    t2 = time.perf_counter(); print(f"[TIME ] grad V (dReal): {t2 - t:.3f}s", flush=True)
+
+    # u = -0.5 * clf_gain * R^{-1} g^T ∇V  (all matmuls via dReal-backed helper)
+    R_inv_sy = sympy.Matrix(system.R).inv()
+    g_sy = sympy.Matrix(system.symbolic_g)
+
+    t = time.perf_counter()
+    gt_gradV_sy = sympy_matrix_multiply_dreal(g_sy.T, gradV_sy, x_sy)         # (m×1)
+    u_sy = -sympy.Float(0.5)*clf_gain * sympy_matrix_multiply_dreal(R_inv_sy, gt_gradV_sy, x_sy)
+    t3 = time.perf_counter(); print(f"[TIME ] build u (dReal): {t3 - t:.3f}s", flush=True)
+    print("Symbolic expression of u computed!", flush=True)
+
+    # f_cl = f + g u  (helper already uses dReal-backed multiply)
+    t = time.perf_counter()
+    f_u_sy = get_closed_loop_f_expr(system.symbolic_f, system.symbolic_g, u_sy, x_sy)
+    t4 = time.perf_counter(); print(f"[TIME ] build f_u: {t4 - t:.3f}s", flush=True)
+    print("Symbolic expression of f_u computed!", flush=True)
+
+    # Wrap
+    sys_name = f"{system.name}_closed_loop_CLF_gain={clf_gain}"
+    closed_loop_sys = lyznet.DynamicalSystem(f_u_sy, system.domain, sys_name)
+    t5 = time.perf_counter(); print(f"[TIME ] wrap sys: {t5 - t4:.3f}s", flush=True)
+    print(f"[TOTAL] closed_loop_from_CLF (dReal): {t5 - t0:.3f}s", flush=True)
+
+    # use the same quadratic CLF as quadratic LF
+    closed_loop_sys.P = system.P
     return closed_loop_sys
 
 
@@ -1022,105 +1421,6 @@ def dreal_to_sympy(dreal_expr, sympy_variables):
     except Exception as e:
         print(f"Error converting dreal expression: {dreal_expr_str}")
         raise e
-
-
-# def dreal_to_sympy(dreal_expr, sympy_variables):
-#     dreal_expr_str = str(dreal_expr)
-#     var_map = {f"x{i}": var for i, var in enumerate(sympy_variables, start=1)}
-    
-#     for dreal_name, sympy_var in var_map.items():
-#         dreal_expr_str = dreal_expr_str.replace(dreal_name, f"var_map['{dreal_name}']")
-    
-#     # sympy_expr = eval(dreal_expr_str, {"var_map": var_map, "sympy": sympy})
-#     eval_context = {
-#         "var_map": var_map,
-#         "sympy": sympy,
-#         "tanh": sympy.tanh,
-#         "sin": sympy.sin,
-#         "cos": sympy.cos,
-#         "cosh": sympy.cosh,
-#         "sinh": sympy.sinh,
-#         "exp": sympy.exp,
-#         "log": sympy.log,
-#         "sqrt": sympy.sqrt,
-#         "atan": sympy.atan,
-#         "asin": sympy.asin,
-#         "acos": sympy.acos,
-#         "abs": sympy.Abs,
-#         "pow": sympy.Pow
-#     }
-
-#     # print("dreal_expr_str: ", dreal_expr_str)
-#     # Evaluate the string expression within the context
-#     sympy_expr = eval(dreal_expr_str, eval_context)
-
-#     # sympy_expr = sympy.expand(sympy_expr)
-#     sympy_expr = sympy.simplify(sympy_expr)
-#     return sympy_expr
-
-
-# def dreal_to_sympy(dreal_expr, sympy_variables):
-#     """
-#     Convert a dReal expression to a SymPy expression.
-
-#     Args:
-#     - dreal_expr: A dReal expression.
-#     - sympy_variables: A list of SymPy symbolic variables.
-
-#     Returns:
-#     - sympy_expr: A SymPy expression.
-#     """
-
-#     # Create a mapping from dReal variables to SymPy variables
-#     dreal_vars = {f"x{i+1}": sympy_var for i, sympy_var in enumerate(sympy_variables)}
-
-#     # Define a recursive function to process the conversion
-#     def convert_expr(expr):
-#         if isinstance(expr, dreal.Variable):
-#             # Handle dReal variables by mapping them to SymPy variables
-#             return dreal_vars.get(expr.name(), sympy.Symbol(expr.name()))
-
-#         elif isinstance(expr, dreal.Expression):
-#             # Convert dReal expressions by parsing operators
-#             if expr.is_addition():
-#                 return sum(convert_expr(arg) for arg in expr.args())
-#             elif expr.is_multiplication():
-#                 result = sympy.Integer(1)
-#                 for arg in expr.args():
-#                     result *= convert_expr(arg)
-#                 return result
-#             elif expr.is_subtraction():
-#                 return convert_expr(expr.lhs()) - convert_expr(expr.rhs())
-#             elif expr.is_division():
-#                 return convert_expr(expr.lhs()) / convert_expr(expr.rhs())
-#             elif expr.is_power():
-#                 return convert_expr(expr.lhs()) ** convert_expr(expr.rhs())
-
-#         # Handle other functions like sin, cos, etc.
-#         elif isinstance(expr, dreal.Function):
-#             func_name = expr.function_name()
-#             func_args = [convert_expr(arg) for arg in expr.args()]
-#             sympy_func = getattr(sympy, func_name, None)
-
-#             if sympy_func is None:
-#                 raise NotImplementedError(f"dReal function '{func_name}' is not implemented in SymPy.")
-
-#             return sympy_func(*func_args)
-
-#         # Handle numeric constants (including floats)
-#         elif isinstance(expr, (int, float)):
-#             return sympy.Float(expr)
-
-#         else:
-#             raise TypeError(f"Unsupported dReal expression type: {type(expr)}")
-
-#     # Perform the conversion
-#     sympy_expr = convert_expr(dreal_expr)
-    
-#     # Optionally expand or simplify the result
-#     # sympy_expr = sympy.simplify(sympy_expr)
-
-#     return sympy_expr
 
 
 def simplify_dreal_expression(expr, dreal_vars):
@@ -1198,6 +1498,15 @@ def get_bound(x, xlim, V, c1_V=0.0, c2_V=1.0):
     vars_in_bound = dreal.logical_and(c1_V <= V, V <= c2_V)
     x_bound = dreal.logical_and(all_bounds, vars_in_bound)
     return x_bound
+
+
+def get_boundary(x, xlim, h_dreal):
+    bounds = []
+    for i in range(len(xlim)):
+        bounds.append(dreal.logical_and(x[i] >= xlim[i][0], x[i] <= xlim[i][1]))
+    all_bounds = dreal.logical_and(*bounds)
+    on_h_eq_1 = (h_dreal == dreal.Expression(1))
+    return dreal.logical_and(all_bounds, on_h_eq_1)
 
 
 def config_dReal(number_of_jobs=None, tol=None):

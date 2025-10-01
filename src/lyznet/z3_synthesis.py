@@ -6,6 +6,36 @@ from itertools import product
 from collections import defaultdict
 
 
+def z3_value_to_sympy(v, *, as_float=False):
+    """
+    Convert a Z3 numeric model value (Int/Rat/Algebraic) to a SymPy number.
+    Set as_float=True to get SymPy Float for rationals/algebraics.
+    """
+    import z3
+    import sympy as sp
+
+    # Integers
+    if z3.is_int_value(v):
+        return sp.Float(v.as_long()) if as_float else sp.Integer(v.as_long())
+
+    # Rationals (exact)
+    if z3.is_rational_value(v):
+        num = v.numerator_as_long()
+        den = v.denominator_as_long()
+        return sp.Float(num / den) if as_float else sp.Rational(num, den)
+
+    # Algebraic reals (approximate decimal string with '?')
+    if z3.is_algebraic_value(v):
+        s = v.as_decimal(50).rstrip('?')  # 50-digit decimal; strip '?' (approx)
+        return sp.Float(s) if as_float else sp.nsimplify(s)
+
+    # Reals sometimes come back as rationals under the hood; handle RealVal too
+    if isinstance(v, z3.Z3PPObject) and str(v).replace('.', '', 1).lstrip('-').isdigit():
+        return sp.Float(str(v)) if as_float else sp.nsimplify(str(v))
+
+    raise TypeError(f"Unsupported Z3 value type: {type(v)} -> {v!r}")
+
+
 def z3_global_quadratic_synthesis(system, P_shape='diagonal'):
     x = sp.Matrix(system.symbolic_vars)
     num_vars = len(system.symbolic_vars)
@@ -122,44 +152,94 @@ def z3_global_quadratic_clf_synthesis(system, P_shape='diagonal'):
     print("V(x) = ", sp.simplify(V))
 
     grad_V = sp.Matrix([sp.diff(V, var) for var in system.symbolic_vars])
-    LfV = grad_V.dot(system.symbolic_f)
-    LgV = grad_V.dot(system.symbolic_g)
 
-    z3_x = [z3.Real(f"x{i+1}") for i in range(num_vars)]
-    z3_subs = {system.symbolic_vars[i]: z3_x[i] for i in range(num_vars)}
+    # LfV = grad_V.dot(system.symbolic_f)
+    # LgV = grad_V.dot(system.symbolic_g)
+    # print("LgV: ", LgV)
+    # LgV = (grad_V.T * system.symbolic_g)
+    # # print("LgV: ", LgV)
 
-    V_lambdified = sp.lambdify(tuple(system.symbolic_vars + list(P_vars)), V, 'sympy')
-    LfV_lambdified = sp.lambdify(tuple(system.symbolic_vars + list(P_vars)), LfV, 'sympy')
-    LgV_lambdified = sp.lambdify(tuple(system.symbolic_vars + list(P_vars)), LgV, 'sympy')
+    # z3_x = [z3.Real(f"x{i+1}") for i in range(num_vars)]
+    # z3_subs = {system.symbolic_vars[i]: z3_x[i] for i in range(num_vars)}
 
-    V_z3 = V_lambdified(*[z3_subs[var] for var in system.symbolic_vars], *z3_P_vars)
-    LfV_z3 = LfV_lambdified(*[z3_subs[var] for var in system.symbolic_vars], *z3_P_vars)
-    LgV_z3_list = [LgV_lambdified(*[z3_subs[var] for var in system.symbolic_vars], *z3_P_vars)]
+    # V_lambdified = sp.lambdify(tuple(system.symbolic_vars + list(P_vars)), V, 'sympy')
+    # LfV_lambdified = sp.lambdify(tuple(system.symbolic_vars + list(P_vars)), LfV, 'sympy')
+    # LgV_lambdified = sp.lambdify(tuple(system.symbolic_vars + list(P_vars)), LgV, 'sympy')
 
-    LgV_zero_z3 = z3.And(*[expr == 0 for expr in LgV_z3_list])
-    z3_x_non_zero = z3.Or(*[xi != 0 for xi in z3_x])
-    clf_condition = z3.Implies(z3.And(LgV_zero_z3, z3_x_non_zero), LfV_z3 < 0)
+    # V_z3 = V_lambdified(*[z3_subs[var] for var in system.symbolic_vars], *z3_P_vars)
+    # LfV_z3 = LfV_lambdified(*[z3_subs[var] for var in system.symbolic_vars], *z3_P_vars)
+    # LgV_z3_list = [LgV_lambdified(*[z3_subs[var] for var in system.symbolic_vars], *z3_P_vars)]
+    # print("LgV_z3_list: ", LgV_z3_list)
+
+    # LgV_zero_z3 = z3.And(*[expr == 0 for expr in LgV_z3_list])
+    # z3_x_non_zero = z3.Or(*[xi != 0 for xi in z3_x])
+    # clf_condition = z3.Implies(z3.And(LgV_zero_z3, z3_x_non_zero), LfV_z3 < 0)
+
+    # Build LfV and LgV (works for any m)
+    LfV = grad_V.dot(system.symbolic_f)              # scalar
+    LgV_vec = (grad_V.T * system.symbolic_g)         # (1, m)
+    m = int(system.symbolic_g.shape[1])
+
+    # Map SymPy symbols -> Z3 vars
+    z3_x = [z3.Real(f"x{i+1}") for i in range(num_vars)]    
+    var_map = {system.symbolic_vars[i]: z3_x[i] for i in range(num_vars)}
+    var_map.update({P_vars[i]: z3_P_vars[i] for i in range(len(P_vars))})
+
+    # Collect any extra constraints your converter emits (e.g., for sin/cos)
+    extra = []
+
+    # Convert SymPy -> Z3
+    V_z3 = lyznet.utils.sympy_to_z3(V,   var_map, extra_constraints=extra)
+    LfV_z3 = lyznet.utils.sympy_to_z3(LfV, var_map, extra_constraints=extra)
+    LgV_z3_list = [
+        lyznet.utils.sympy_to_z3(LgV_vec[0, j], var_map, extra_constraints=extra)
+        for j in range(m)
+    ]
+
+    # Assert CLF implication
+    LgV_zero_z3 = z3.And(*[e == 0 for e in LgV_z3_list])  # m=1 → single equality
+    x_nonzero_z3 = z3.Or(*[xi != 0 for xi in z3_x])
+    clf_condition = z3.Implies(z3.And(LgV_zero_z3, x_nonzero_z3), LfV_z3 < 0)
 
     solver = z3.Solver()
     solver.add(P_pos_def_condition)
     solver.add(z3.ForAll(z3_x, clf_condition))
+
+    for c in extra:
+        solver.add(c)
 
     lyznet.tik()
 
     if solver.check() == z3.sat:
         print("A Control Lyapunov function exists for the system!")
         model = solver.model()
-        print("Model found for P:")
-        if P_shape == 'diagonal':
-            for i, var in enumerate(z3_P_vars):
-                print(f"p{i+1} = {model[var]}")
-        elif P_shape == 'full':
-            P_full_extracted = sp.Matrix(num_vars, num_vars, lambda i, j: model[z3_P_vars[min(i, j) * num_vars + max(i, j) - (min(i, j) * (min(i, j) + 1)) // 2]])
-            print("Full matrix P extracted:")
-            sp.pprint(P_full_extracted)
+        # print("Model found for P:")
 
-        P_sympy = P.subs({P_vars[i]: float(model[z3_P_vars[i]].as_decimal(5)) 
-                         for i in range(len(P_vars))})
+        # if P_shape == 'diagonal':
+        #     for i, var in enumerate(z3_P_vars):
+        #         print(f"p{i+1} = {model[var]}")
+        # elif P_shape == 'full':
+        #     P_full_extracted = sp.Matrix(num_vars, num_vars, lambda i, j: model[z3_P_vars[min(i, j) * num_vars + max(i, j) - (min(i, j) * (min(i, j) + 1)) // 2]])
+        #     print("Full matrix P extracted:")
+        #     sp.pprint(P_full_extracted)
+
+        # P_sympy = P.subs({P_vars[i]: float(model[z3_P_vars[i]].as_decimal(5)) 
+        #                  for i in range(len(P_vars))})
+        # print("P_sympy:", P_sympy)
+
+        P_sympy = P.subs({
+            P_vars[i]: sp.Rational(
+                model[z3_P_vars[i]].numerator_as_long(),
+                model[z3_P_vars[i]].denominator_as_long()
+            )
+            for i in range(len(P_vars))
+        })
+
+        # print("Matrix P found:")
+        # sp.pprint(P_sympy)
+        V_expr = (x.T * P_sympy * x)[0]
+        print("V(x) = ", sp.simplify(sp.expand(V_expr)))
+
     else:
         print("No Control Lyapunov function found. The global condition does not hold.")
         P_sympy = None

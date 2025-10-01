@@ -4,7 +4,7 @@ import dreal
 import lyznet
 
 
-def reach_verifier_dreal(system, x, V, f, c1, V_f_x=None, c_max=100, 
+def reach_verifier_dreal(system, x, V, f, c1, V_f_x=None, c_max=1000, 
                          tol=1e-4, accuracy=1e-4, number_of_jobs=32, h=None):
     config = lyznet.utils.config_dReal(number_of_jobs=number_of_jobs, tol=tol)
     xlim = system.domain
@@ -33,7 +33,6 @@ def reach_verifier_dreal(system, x, V, f, c1, V_f_x=None, c_max=100,
     def Check_reachability(c2, c1=c1):    
         x_bound = lyznet.utils.get_bound(x, xlim, V, c1_V=c1, c2_V=c2)
         x_boundary = dreal.logical_or(x[0] == xlim[0][0], x[0] == xlim[0][1])
-        omega = V <= c2
         for i in range(1, len(x)):
             x_boundary = dreal.logical_or(x[i] == xlim[i][0], x_boundary)
             x_boundary = dreal.logical_or(x[i] == xlim[i][1], x_boundary)
@@ -43,31 +42,31 @@ def reach_verifier_dreal(system, x, V, f, c1, V_f_x=None, c_max=100,
         reach = dreal.logical_imply(x_bound, lyap_condition <= -epsilon)
         condition = dreal.logical_and(reach, set_inclusion)
         if h is not None:
-            safety = dreal.logical_imply(omega, safe_set)
+            safety = dreal.logical_imply(x_bound, safe_set)
             condition = dreal.logical_and(condition, safety)
         return dreal.CheckSatisfiability(dreal.logical_not(condition), config)
 
-    # c_best = lyznet.utils.bisection_glb(Check_reachability, 
-    #                                     c1, c_max, accuracy)
-    # return c_best
+    c_best = lyznet.utils.bisection_glb(Check_reachability, 
+                                        c1, c_max, accuracy)
+    return c_best
 
-    # avoid repeating the verification from c1-level set all the time
-    best_c1 = c1
-    if Check_reachability(c_max, best_c1) is None:
-        return c_max
+    # # avoid repeating the verification from c1-level set all the time
+    # best_c1 = c1
+    # if Check_reachability(c_max, best_c1) is None:
+    #     return c_max
 
-    while c_max - best_c1 > accuracy:
-        mid = (best_c1 + c_max) / 2
-        if Check_reachability(mid, best_c1) is None:
-            best_c1 = mid  
-        else:
-            c_max = mid  
+    # while c_max - best_c1 > accuracy:
+    #     mid = (best_c1 + c_max) / 2
+    #     if Check_reachability(mid, best_c1) is None:
+    #         best_c1 = mid  
+    #     else:
+    #         c_max = mid  
 
-    return best_c1
+    # return best_c1
 
 
-def clf_reach_verifier_dreal(system, x, V, c1, c_max=100, tol=1e-4, 
-                             accuracy=1e-4, number_of_jobs=32):
+def clf_reach_verifier_dreal(system, x, V, c1, c_max=1000, tol=1e-4, 
+                             accuracy=1e-4, number_of_jobs=32, h=None):
     config = lyznet.utils.config_dReal(number_of_jobs=number_of_jobs, tol=tol)
     xlim = system.domain
 
@@ -94,6 +93,14 @@ def clf_reach_verifier_dreal(system, x, V, c1, c_max=100, tol=1e-4,
     LgV_zero = dreal.And(*(expr == dreal.Expression(0) for row in LgV 
                            for expr in row))
 
+    # add safety constraints
+    if h is not None:
+        h_conditions = [
+            lyznet.utils.sympy_to_dreal(hi, dict(zip(system.symbolic_vars, x)))
+            for hi in h
+        ]
+        safe_set = dreal.logical_and(*[hi < 1 for hi in h_conditions])  
+
     def Check_clf_condition(c2):    
         x_bound = lyznet.utils.get_bound(x, xlim, V, c1_V=c1, c2_V=c2)
         x_boundary = dreal.logical_or(x[0] == xlim[0][0], x[0] == xlim[0][1])
@@ -106,7 +113,13 @@ def clf_reach_verifier_dreal(system, x, V, c1, c_max=100, tol=1e-4,
         clf_condition = dreal.logical_imply(dreal.And(x_bound, LgV_zero), 
                                             LfV < 0)
         condition = dreal.logical_and(clf_condition, set_inclusion)
-        return dreal.CheckSatisfiability(dreal.logical_not(condition), config)
+        if h is not None:
+            safety = dreal.logical_imply(x_bound, safe_set)
+            condition = dreal.logical_and(condition, safety)        
+        
+        result = dreal.CheckSatisfiability(dreal.logical_not(condition), config)
+        # print("result: ", result)
+        return result
     
     c_best = lyznet.utils.bisection_glb(Check_clf_condition, 
                                         c1, c_max, accuracy)
@@ -115,7 +128,7 @@ def clf_reach_verifier_dreal(system, x, V, c1, c_max=100, tol=1e-4,
 
 
 def quadratic_reach_verifier(system, c1_P, tol=1e-4, accuracy=1e-4,
-                             number_of_jobs=32, c_max=100, V_sympy=None, 
+                             number_of_jobs=32, c_max=1000, V_sympy=None, 
                              h=None):
     # Create dReal variables based on the number of symbolic variables
     x = [
@@ -239,8 +252,8 @@ def quadratic_CM_verifier(system, c1_P, c2_P, tol=1e-4, accuracy=1e-4,
     return c_best
 
 
-def quadratic_clf_verifier(system, c1_P, c_max=100, tol=1e-4, accuracy=1e-5,
-                           number_of_jobs=32):
+def quadratic_clf_verifier(system, c1_P, c_max=1000, tol=1e-4, accuracy=1e-5,
+                           number_of_jobs=32, h=None):
     if system.P is None:
         return
 
@@ -260,7 +273,7 @@ def quadratic_clf_verifier(system, c1_P, c_max=100, tol=1e-4, accuracy=1e-5,
     start_time = time.time()
     c2_P = clf_reach_verifier_dreal(system, x, V, c1_P, c_max=c_max, 
                                     tol=tol, accuracy=accuracy,
-                                    number_of_jobs=number_of_jobs)    
+                                    number_of_jobs=number_of_jobs, h=h)    
     end_time = time.time()
 
     if c2_P is None:

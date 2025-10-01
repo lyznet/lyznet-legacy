@@ -25,6 +25,9 @@ def get_closed_loop_f_numpy(system, f_numpy, g_numpy, u_func):
         f_x = f_numpy(samples)
         g_x = g_numpy(samples)
         u = u_func(samples)
+        # print("f: ", f_x.shape)
+        # print("g: ", g_x.shape)
+        # print("u: ", u.shape)
         f_u = f_x + np.einsum('ndk,nk->nd', g_x, u)
         return f_u    
     return closed_loop_f_numpy

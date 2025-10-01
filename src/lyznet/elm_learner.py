@@ -114,13 +114,19 @@ def numpy_elm_learner(system, num_hidden_units=100, num_colloc_pts=3000,
     def Q(x):
         return sum(xi**2 for xi in x)
 
+    # def default_omega(samples):
+    #     return np.sum(samples**2, axis=1)
+
     def default_omega(samples):
-        return np.sum(samples**2, axis=1)
+        Q_mat = np.array(system.Q)
+        # print("Q:", Q_mat)
+        return np.einsum('ni,ij,nj->n', samples, Q_mat, samples)
 
     def compute_residuals_vectorized(samples, weights, bias, omega=omega, 
                                      g_numpy=g_numpy, f_numpy=f_numpy):
         if omega is None:
             omega = default_omega
+            # print("I'm here!")
         H = np.dot(samples, weights.T) + bias.T
         sigma_H = activation(H)
         sigma_prime_H = activation_prime(H)

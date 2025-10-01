@@ -145,7 +145,7 @@ def z3_global_quadratic_verifier(system, P=None, c2_P=None):
     return verified
 
 
-def z3_quadratic_verifier(system, c_max=100, accuracy=1e-3):
+def z3_quadratic_verifier(system, c_max=1000, accuracy=1e-3, h=None):
     x = sp.Matrix(system.symbolic_vars)    
     V = x.T * sp.Matrix(system.P) * x
     grad_V = V.jacobian(x)
@@ -171,6 +171,15 @@ def z3_quadratic_verifier(system, c_max=100, accuracy=1e-3):
     z3_x_non_zero = z3.Or(*[x != 0 for x in z3_x])  # Condition x ≠ 0
     condition = z3_x_non_zero
 
+    # Optional safety constraints h(x) < 1
+    if h is not None and len(h) > 0:
+        h_z3_list = [
+            lyznet.utils.sympy_to_z3(hi, subs, func_subs, extra_constraints)
+            for hi in h
+        ]
+        # Require all h_i(x) < 1
+        safe_set_z3 = z3.And(*[hz3 < 1 for hz3 in h_z3_list])    
+
     def verify_level_c(c):
         solver = z3.Solver()
         
@@ -179,6 +188,10 @@ def z3_quadratic_verifier(system, c_max=100, accuracy=1e-3):
         
         # Final condition: LfV < 0 given the conditions for x ≠ 0 and V(x)
         clf_condition = z3.Implies(z3.And(condition, c_condition), LfV_z3 < 0)
+
+        if safe_set_z3 is not None:
+            safety_condition = z3.Implies(c_condition, safe_set_z3)
+            clf_condition = z3.And(clf_condition, safety_condition)
         
         solver.add(extra_constraints)
         solver.add(z3.Not(clf_condition))  # Negation of the Lyapunov condition
@@ -200,7 +213,7 @@ def z3_quadratic_verifier(system, c_max=100, accuracy=1e-3):
 
 
 def z3_lf_verifier(system, net=None, V_sympy=None, c1_V=None, c_max=100, 
-                   accuracy=1e-2):
+                   accuracy=1e-2, h=None):
     """Lyapunov function verification using Z3. """
     """Verify Lyapunov conditions on {c1_V<V<=c} for largest c in (0,c_max)."""
 
@@ -238,6 +251,16 @@ def z3_lf_verifier(system, net=None, V_sympy=None, c1_V=None, c_max=100,
                                       extra_constraints)
     z3_x_non_zero = z3.Or(*[x != 0 for x in z3_x]) 
     V_positive_condition = z3.Implies(z3_x_non_zero, V_net_z3 > 0)
+
+    # Optional safety constraints h(x) < 1
+    if h is not None and len(h) > 0:
+        h_z3_list = [
+            lyznet.utils.sympy_to_z3(hi, subs, func_subs, extra_constraints)
+            for hi in h
+        ]
+        # Require all h_i(x) < 1
+        safe_set_z3 = z3.And(*[hz3 < 1 for hz3 in h_z3_list])    
+        # print("safe_set_z3: ", safe_set_z3)
     
     def verify_level_c(c2_V):
         solver = z3.Solver()
@@ -246,6 +269,10 @@ def z3_lf_verifier(system, net=None, V_sympy=None, c1_V=None, c_max=100,
             c_bound = z3.And(c_bound, V_net_z3 >= c1_V) 
         lf_condition = z3.Implies(z3.And(z3_x_non_zero, c_bound), LfV_z3 < 0)
         lf_condition = z3.And(lf_condition, V_positive_condition)
+
+        if h is not None:
+            safety_condition = z3.Implies(c_bound, safe_set_z3)
+            lf_condition = z3.And(lf_condition, safety_condition)
         
         # Add extra constraints for sin/cos variables
         solver.add(extra_constraints)
@@ -432,7 +459,8 @@ def z3_global_lf_verifier(system, net=None, V_sympy=None, c2_P=None,
         return False, None
 
 
-def z3_clf_verifier(system, net=None, V_sympy=None, c_max=100, accuracy=1e-2):
+def z3_clf_verifier(system, net=None, V_sympy=None, c_max=100, accuracy=1e-2, 
+                    h=None):
 
     if V_sympy is None:
         if net is None:
@@ -472,6 +500,15 @@ def z3_clf_verifier(system, net=None, V_sympy=None, c_max=100, accuracy=1e-2):
     condition = z3.And(LgV_zero_z3, z3_x_non_zero)
 
     V_positive_condition = z3.Implies(z3_x_non_zero, V_net_z3 > 0)
+
+    # Optional safety constraints h(x) < 1
+    if h is not None and len(h) > 0:
+        h_z3_list = [
+            lyznet.utils.sympy_to_z3(hi, subs, func_subs, extra_constraints)
+            for hi in h
+        ]
+        # Require all h_i(x) < 1
+        safe_set_z3 = z3.And(*[hz3 < 1 for hz3 in h_z3_list])    
     
     def verify_level_c(c2_P):
         solver = z3.Solver()
@@ -483,6 +520,10 @@ def z3_clf_verifier(system, net=None, V_sympy=None, c_max=100, accuracy=1e-2):
         clf_condition = z3.Implies(z3.And(condition, c_condition), LfV_z3 < 0)
 
         clf_condition = z3.And(clf_condition, V_positive_condition)
+
+        if safe_set_z3 is not None:
+            safety_condition = z3.Implies(c_condition, safe_set_z3)
+            clf_condition = z3.And(clf_condition, safety_condition)
         
         # Add extra constraints for sin/cos variables
         solver.add(extra_constraints)
@@ -563,7 +604,8 @@ def z3_global_clf_verifier(system, net=None, V_sympy=None, c2_P=None):
     lyznet.tik() 
     if solver.check() == z3.unsat:
         print("Global CLF condition is verified!")
-        verified = True
+        lyznet.tok()
+        return True, None        
 
     else:
         print("The global CLF condition is not valid. Counterexample:")
@@ -584,11 +626,14 @@ def z3_global_clf_verifier(system, net=None, V_sympy=None, c2_P=None):
         print(f"LfV < 0 evaluates to: {LfV_val}")
         print(f"V > 0 evaluates to: {V_net_val}") 
 
-        verified = False
-        
-    lyznet.tok() 
+        counterexample = [
+            float(model.eval(var).numerator_as_long()) /
+            float(model.eval(var).denominator_as_long())
+            for var in z3_x
+        ]
 
-    return verified
+        lyznet.tok()
+        return False, counterexample        
 
 
 def z3_global_quadratic_clf_verifier(system, c2_P=None, P=None):
@@ -674,7 +719,7 @@ def z3_global_quadratic_clf_verifier(system, c2_P=None, P=None):
     return verified
 
 
-def z3_quadratic_clf_verifier(system, c_max=100, accuracy=1e-3):
+def z3_quadratic_clf_verifier(system, c_max=1000, accuracy=1e-3, h=None):
     x = sp.Matrix(system.symbolic_vars)    
     V = x.T * sp.Matrix(system.P) * x
     grad_V = V.jacobian(x)    
@@ -704,10 +749,25 @@ def z3_quadratic_clf_verifier(system, c_max=100, accuracy=1e-3):
     z3_x_non_zero = z3.Or(*[x != 0 for x in z3_x])  
     condition = z3.And(LgV_zero_z3, z3_x_non_zero)
 
+    # Optional safety constraints h(x) < 1
+    if h is not None and len(h) > 0:
+        h_z3_list = [
+            lyznet.utils.sympy_to_z3(hi, subs, func_subs, extra_constraints)
+            for hi in h
+        ]
+        # Require all h_i(x) < 1
+        safe_set_z3 = z3.And(*[hz3 < 1 for hz3 in h_z3_list])    
+        # print("safe_set_z3: ", safe_set_z3)
+
     def verify_level_c(c2_P):
         solver = z3.Solver()
         c_condition = z3.And(V_z3 <= c2_P)
         clf_condition = z3.Implies(z3.And(condition, c_condition), LfV_z3 < 0)        
+        
+        if safe_set_z3 is not None:
+            safety_condition = z3.Implies(c_condition, safe_set_z3)
+            clf_condition = z3.And(clf_condition, safety_condition)
+
         # Add extra constraints for sin/cos variables
         solver.add(extra_constraints)
         solver.add(z3.Not(clf_condition))  # Negation of the CLF condition

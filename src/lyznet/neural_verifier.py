@@ -305,7 +305,7 @@ def check_lambda_bound(H_k, x, k, config, lambda_value):
 
 
 def verify_remainder_bound(f, v_k, x, xlim, k, lambda_value, config,
-                           symbolic_evaluation):
+                           symbolic_evaluation, accuracy):
     # verify using Talor expansion that v can be dominatied by its homogenous
     # part v_k, where k is the degree, on the set V_c={v_k<=c}. 
     # v_k is homogeneous so the set V_c is star-shaped to simplify the condition
@@ -327,18 +327,22 @@ def verify_remainder_bound(f, v_k, x, xlim, k, lambda_value, config,
                 derivative_at_origin = derivative.Substitute(origin)
             else:
                 derivative_at_origin = derivative.Substitute(origin).Evaluate()
+            print("derivative_at_origin:", derivative_at_origin)
             bound_expr = abs(derivative - derivative_at_origin) - lambda_value * dreal.Expression(factorial(k))
             x_bound = lyznet.utils.get_bound(x, xlim, v_k, c2_V=c_value)
             condition = dreal.logical_imply(x_bound, bound_expr <= 0)
             result = dreal.CheckSatisfiability(dreal.logical_not(condition), config)
             return result 
-        c_current = lyznet.utils.bisection_glb(Check_bound, low=0, high=c_upper)
+        c_current = lyznet.utils.bisection_glb(
+            Check_bound, low=0, high=c_upper, accuracy=accuracy
+            )
         c_upper = c_current
         c_final = c_current
     return c_final
 
 
-def strict_local_verifier(x, xlim, f, V, c2, config, symbolic_evaluation):
+def strict_local_verifier(x, xlim, f, V, c2, config, symbolic_evaluation,
+                          accuracy=1e-4):
     print('_' * 25)
     print("Exact verification of local stability using neural Lyapunov function:")
     print(f"Symbolic evaluation of derivatives enabled? {symbolic_evaluation}")
@@ -397,10 +401,14 @@ def strict_local_verifier(x, xlim, f, V, c2, config, symbolic_evaluation):
     lyznet.tik()
     lambda_value = lambda_max - 1e-8
     c_h = verify_remainder_bound(
-        -LV, V_k, x, xlim, j, lambda_value, config, symbolic_evaluation
+        -LV, V_k, x, xlim, j, lambda_value, config, 
+        symbolic_evaluation, accuracy
         )
     print(f"Largest c such that V_{k}<=c implies LV <= -epsilon* |x|_1^{j}: {c_h}")
     lyznet.tok()
+
+    # strictly verifiable Lyapunov function with lower degree term removed
+    V = V - sum(homogeneous_terms)  
 
     def verify_inclusion(c1):
         # verify that {V<=c1} is contained within the domain and {V_k<=c_h}
@@ -420,7 +428,9 @@ def strict_local_verifier(x, xlim, f, V, c2, config, symbolic_evaluation):
         return result
 
     lyznet.tik()
-    c1_V = lyznet.utils.bisection_glb(verify_inclusion, low=0, high=1)
+    c1_V = lyznet.utils.bisection_glb(
+        verify_inclusion, low=0, high=1, accuracy=accuracy
+        )
     print(f"Lyapunov condition for local stability verified  on V <= {c1_V}.")
     lyznet.tok()
 
@@ -428,8 +438,8 @@ def strict_local_verifier(x, xlim, f, V, c2, config, symbolic_evaluation):
 
     print(f"Time taken for verification: {end_time - start_time} seconds.\n")
 
-    # strictly verifiable Lyapunov function with lower degree term removed
-    V = V - sum(homogeneous_terms)  
+    # # strictly verifiable Lyapunov function with lower degree term removed
+    # V = V - sum(homogeneous_terms)  
     # check values of V(0) and DV(0)
     origin = {xi: dreal.Expression(0) for xi in x}
     V_at_origin = V.Substitute(origin).Evaluate()
@@ -445,7 +455,7 @@ def neural_verifier(system, model, c2_P=None, c1_V=0.1, c2_V=1,
                     tol=1e-4, accuracy=1e-2, 
                     net_type=None, number_of_jobs=32, verifier=None,
                     h=None, homo_net=None, c_h=None, 
-                    symbolic_evaluation=False):
+                    symbolic_evaluation=False, remove_affine_at_origin=False):
     # {x^TPx<=c2_P}: target quadratic-Lyapunov level set 
     # c1_V: target Lyapunov level set if c2_P is not specified
     # c2_V: maximal level to be verified
@@ -482,6 +492,33 @@ def neural_verifier(system, model, c2_P=None, c1_V=0.1, c2_V=1,
         
     # print("V = ", V_learn.Expand())
 
+    # Optionally remove affine terms at the origin: V <- V - grad V(0)^T x - V(0)
+    if remove_affine_at_origin:
+        def value_at_origin(expr):
+            origin = {xi: dreal.Expression(0) for xi in x}
+            e0 = expr.Substitute(origin)
+            return e0 if symbolic_evaluation else e0.Evaluate()
+
+        # V(0)
+        V0 = value_at_origin(V_learn)
+
+        # ∇V(0)
+        grad0 = []
+        for xi in x:
+            dVi = V_learn.Differentiate(xi)
+            grad0.append(value_at_origin(dVi))
+
+        # Shift
+        affine = dreal.Expression(0)
+        for gi, xi in zip(grad0, x):
+            affine = affine + gi * xi
+        V_learn = V_learn - affine - V0
+
+        # Logging
+        print("Removed affine terms at origin.")
+        print("V(0) =", V0)
+        print("∇V(0) =", grad0)
+
     lie_derivative_of_V = dreal.Expression(0)
     for i in range(len(x)):
         lie_derivative_of_V += f[i] * V_learn.Differentiate(x[i])
@@ -494,7 +531,7 @@ def neural_verifier(system, model, c2_P=None, c1_V=0.1, c2_V=1,
     if verifier == "Strict":
         # Strictly verify NN is a local Lyapunov function
         c1_V, V = strict_local_verifier(x, xlim, f, V_learn, c2_V, config,
-                                        symbolic_evaluation)
+                                        symbolic_evaluation, accuracy=accuracy)
         V_learn = V
 
     if c2_P is None and verifier == "Homo_local":
@@ -517,7 +554,7 @@ def neural_verifier(system, model, c2_P=None, c1_V=0.1, c2_V=1,
         condition = dreal.logical_imply(x_bound, target)
         return dreal.CheckSatisfiability(dreal.logical_not(condition), config)
  
-    if c2_P is not None:
+    if c2_P is not None and verifier is None:
         c1_V = lyznet.utils.bisection_glb(Check_inclusion, 0, 1, accuracy)
         print(f"Verified V<={c1_V} is contained in x^TPx<={c2_P}.")
     elif verifier == "Homo_local":
@@ -540,7 +577,10 @@ def neural_verifier(system, model, c2_P=None, c1_V=0.1, c2_V=1,
 
 
 def neural_clf_verifier(system, model, c2_P=None, c1_V=0.1, c2_V=1, 
-                        tol=1e-4, accuracy=1e-2, number_of_jobs=32):
+                        tol=1e-4, accuracy=1e-2, number_of_jobs=32,
+                        remove_affine_at_origin=False,
+                        symbolic_evaluation=False
+                        ):
 
     config = lyznet.utils.config_dReal(number_of_jobs=number_of_jobs, tol=tol)
     xlim = system.domain
@@ -550,6 +590,33 @@ def neural_clf_verifier(system, model, c2_P=None, c1_V=0.1, c2_V=1,
 
     V_learn = extract_dreal_Net(model, x)
     print("V = ", V_learn.Expand())
+
+    # Optionally remove affine terms at the origin: V <- V - grad V(0)^T x - V(0)
+    if remove_affine_at_origin:
+        def value_at_origin(expr):
+            origin = {xi: dreal.Expression(0) for xi in x}
+            e0 = expr.Substitute(origin)
+            return e0 if symbolic_evaluation else e0.Evaluate()
+
+        # V(0)
+        V0 = value_at_origin(V_learn)
+
+        # ∇V(0)
+        grad0 = []
+        for xi in x:
+            dVi = V_learn.Differentiate(xi)
+            grad0.append(value_at_origin(dVi))
+
+        # Shift
+        affine = dreal.Expression(0)
+        for gi, xi in zip(grad0, x):
+            affine = affine + gi * xi
+        V_learn = V_learn - affine - V0
+
+        # Logging
+        print("Removed affine terms at origin.")
+        print("V(0) =", V0)
+        print("∇V(0) =", grad0)
 
     quad_V = dreal.Expression(0)
     for i in range(len(x)):

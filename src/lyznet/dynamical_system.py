@@ -67,12 +67,6 @@ class DynamicalSystem:
         self.P = scipy.linalg.solve_continuous_lyapunov(self.A.T, -self.Q)
         return self.P
 
-    # def _shift_to_origin(self, f, ep):
-    #     substitutions = {var: var + val for var, 
-    #                      val in zip(self.symbolic_vars, ep)}
-    #     print(f"Equilibrium point {self.ep} shifted to the origin.")
-    #     return sympy.simplify(f.subs(substitutions))
-
     def shift_to_origin(self, ep):
         """
         Shift the dynamics f(x) to the origin based on equilibrium point ep.
@@ -115,11 +109,11 @@ class ControlAffineSystem(DynamicalSystem):
                  x_ep=None, u_ep=None):
         super().__init__(f, domain, name, Q=Q)
         self.system_type = "ControlAffineSystem"
-        if u_domain is None:
-            u_domain = [[-1.0, 1.0]] * g.shape[1]
         self.u_domain = u_domain            
         self.g = g
         self.symbolic_g = sympy.Matrix(g) 
+        if u_domain is None:
+            u_domain = [[-1.0, 1.0]] * self.symbolic_g.shape[1]
         origin = {var: 0 for var in self.symbolic_vars}
         self.B = np.array(self.symbolic_g.subs(origin)).astype(np.float64)
 

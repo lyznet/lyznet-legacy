@@ -222,9 +222,8 @@ def local_stability_verifier(system, tol=1e-4, accuracy=1e-5, h=None):
 
     def Check_local_stability(c):    
         x_bound = lyznet.utils.get_bound(x, xlim, V, c2_V=c)
-        omega = V <= c
         stability = dreal.logical_imply(
-            dreal.logical_and(omega, x_bound), hessian_condition
+            x_bound, hessian_condition
             )
         x_boundary = dreal.logical_or(x[0] == xlim[0][0], x[0] == xlim[0][1])
         for i in range(1, len(x)):
@@ -236,10 +235,11 @@ def local_stability_verifier(system, tol=1e-4, accuracy=1e-5, h=None):
         condition = dreal.logical_and(stability, set_inclusion)
 
         if h is not None:
-            safety = dreal.logical_imply(omega, safe_set)
+            safety = dreal.logical_imply(x_bound, safe_set)
             condition = dreal.logical_and(condition, safety)
-
-        return dreal.CheckSatisfiability(dreal.logical_not(condition), config)
+        
+        result = dreal.CheckSatisfiability(dreal.logical_not(condition), config)
+        return result 
 
     start_time = time.time()
     c_best = lyznet.utils.bisection_glb(
@@ -251,9 +251,11 @@ def local_stability_verifier(system, tol=1e-4, accuracy=1e-5, h=None):
     return c_best
 
 
-def local_stabilization_verifier(system, tol=1e-4, accuracy=1e-5, c_max=100):
+def local_stabilization_verifier(system, tol=1e-4, accuracy=1e-5, c_max=1000, 
+                                 h=None):
     if system.P is None:
         return
+    print('_' * 50)
     print("Verifying stabilization by linear controller...")
     u = sp.Matrix(system.K) * sp.Matrix(system.symbolic_vars)
     f_u = lyznet.get_closed_loop_f_expr(system.symbolic_f, system.symbolic_g, 
@@ -261,6 +263,8 @@ def local_stabilization_verifier(system, tol=1e-4, accuracy=1e-5, c_max=100):
     closed_loop_sys = lyznet.DynamicalSystem(f_u, system.domain, system.name)
     # use P from LQR solution instead of solving P again
     closed_loop_sys.P = system.P
-    c1_P = lyznet.local_stability_verifier(closed_loop_sys)
-    c2_P = lyznet.quadratic_reach_verifier(closed_loop_sys, c1_P, c_max=c_max)
+    c1_P = lyznet.local_stability_verifier(closed_loop_sys, h=h, 
+                                           accuracy=accuracy)
+    c2_P = lyznet.quadratic_reach_verifier(closed_loop_sys, c1_P, c_max=c_max,
+                                           accuracy=accuracy, h=h)
     return c2_P
