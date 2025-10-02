@@ -82,7 +82,7 @@ class DynamicalSystem:
         self.symbolic_f = sympy.simplify(self.symbolic_f.subs(substitutions))
 
         # Adjust domain
-        self.domain = [[bound[0] - e, bound[1] - e] for bound, e in zip(self.domain, ep)]
+        self.domain = [[bound[0] + e, bound[1] + e] for bound, e in zip(self.domain, ep)]
 
         # Update equilibrium point
         self.ep = ep

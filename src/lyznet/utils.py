@@ -84,11 +84,17 @@ def find_ep(system, method="symbolic", num_attempts=10, u_value=None):
             # Extract solutions within the domain
             equilibrium_points = []
             for sol in solutions:
-                point = [float(sol[var]) for var in symbolic_vars]
-                if all(d[0] <= val <= d[1] for val, d in zip(point, domain)):
-                    equilibrium_points.append(point)
-            print("Equilibrium points found: ", equilibrium_points)                    
+                # force simplification into rationals if possible
+                point_dict = {var: sympy.nsimplify(sol[var], rational=True) for var in symbolic_vars}
+
+                # use float for domain check only
+                point_vals = [float(point_dict[var].evalf()) for var in symbolic_vars]
+                if all(d[0] <= val <= d[1] for val, d in zip(point_vals, domain)):
+                    equilibrium_points.append(point_dict)
+
+            print("Equilibrium points found (symbolic):", equilibrium_points)
             return equilibrium_points
+
         except (NotImplementedError, ValueError) as e:
             print(f"Symbolic solving failed: {e}. Proceeding with numerical solving.")
             method = "numerical"
@@ -124,6 +130,37 @@ def find_ep(system, method="symbolic", num_attempts=10, u_value=None):
 
     else:
         raise ValueError("Method must be 'symbolic' or 'numerical'.")
+
+
+def build_local_system_from_ep(world_system, ep, vars_sym):
+    """
+    world_system: existing DynamicalSystem built with f(x) and world domain
+    ep: one equilibrium, either {x1: val1, x2: val2, ...} or [val1, val2, ...]
+    vars_sym: [x1, x2, ...] in the same order used in f
+    returns: new DynamicalSystem with z = x - ep (EP at 0), plus ep stored
+    """
+    # --- coerce ep values in correct order ---
+    if isinstance(ep, dict):
+        ep_vals = [ep[v] for v in vars_sym]              # SymPy numbers ok
+    else:
+        ep_vals = list(ep)
+
+    # --- shift dynamics: f_local(z) = f(z + ep) ---
+    subs = {v: v + val for v, val in zip(vars_sym, ep_vals)}
+    f_local = sp.simplify(world_system.symbolic_f.subs(subs))
+
+    # --- shift domain: Dz = { z | z + ep in Dx } ---
+    # keep as floats for downstream numeric sampling
+    ep_float = [float(sp.N(val)) for val in ep_vals]
+    domain_local = [[lo - e, hi - e] for (lo, hi), e in zip(world_system.domain, ep_float)]
+
+    # --- build local system ---
+    local_system = lyznet.DynamicalSystem(f_local, domain_local, world_system.name + "_local")
+    local_system.ep = np.array(ep_float, dtype=float)       # stash world EP
+    local_system.domain_world = world_system.domain         # for plotting if needed
+    local_system.vars_world = vars_sym                      # optional
+
+    return local_system
 
 
 def is_controllable(A, B):

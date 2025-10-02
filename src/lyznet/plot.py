@@ -665,7 +665,7 @@ def plot_V(system, net=None, model_path=None, V_list=None, c_lists=None,
         # if any(labels):
         #     ax2.legend()
 
-    if labels:
+    if data_labels:
         ax2.legend(handles, labels, loc="best", fontsize=10)
 
     ax2.set_xlim(*domain[i])
