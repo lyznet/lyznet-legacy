@@ -43,9 +43,9 @@ LyZNet was published as a tool paper in HSCC'24:
 BibTeX:
 ```bibtex
 @inproceedings{liu2024tool,
-  title   = {LyZNet: A lightweight python tool for learning and verifying neural lyapunov functions and regions of attraction},
-  author  = {Jun Liu and Yiming Meng and Maxwell Fitzsimmons and Ruikun Zhou},
-  booktitle = {Proceedings of the 27th ACM International Conference on Hybrid Systems: Computation and Control},
-  pages   = {1--8},
-  year    = {2024},
+  title={{LyZNet}: A lightweight python tool for learning and verifying neural {L}yapunov functions and regions of attraction},
+  author={Liu, Jun and Meng, Yiming and Fitzsimmons, Maxwell and Zhou, Ruikun},
+  booktitle={Proceedings of the 27th ACM International Conference on Hybrid Systems: Computation and Control},
+  pages={1--8},
+  year={2024}
 }
