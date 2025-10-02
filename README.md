@@ -8,6 +8,12 @@ A lightweight python tool for training and verifying neural **Ly**apunov functio
 
 Installation and testing were conducted using Python 3 (version 3.7 or higher).
 
+0. **(Optional but recommended) Create a virtual environment:**
+   ```bash
+   python3 -m venv .lyznet-venv
+   source .lyznet-venv/bin/activate
+   ```
+
 1. **Install the project:**
     Navigate to the root folder of this project and run the following command to install it locally:
     ```bash 
