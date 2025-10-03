@@ -1,8 +1,11 @@
-# lyznet 
+# LyZNet: Automating Lyapunov Analysis with Learning and Formal Verification
 
-## Description
+LyZNet is a python tool for training and verifying neural **Ly**apunov functions by solving **Z**ubov's partial differential equation (PDE) using physics-informed neural **net**works (PINN). It is built upon PyTorch for training neural networks and the numerical satisfiability module theories (SMT) solver [dReal](https://github.com/dreal/dreal4) for verification.  
 
-A lightweight python tool for training and verifying neural **Ly**apunov functions by solving **Z**ubov's partial differential equation (PDE) using physics-informed neural **net**works (PINN). It is built upon PyTorch for training neural networks and the numerical satisfiability module theories (SMT) solver dReal (https://github.com/dreal/dreal4) for verification. The main functionality is to perform stability analysis using neural Lyapunov functions and provide region-of-attraction estimates in terms of sublevel sets of these neural Lyapunov functions. The results are formally verified by the SMT solver dReal. 
+Initially [published in HSCC'24](https://doi.org/10.1145/3641513.3650134), the main functionality of LyZNet is to perform stability analysis using neural Lyapunov functions and provide region-of-attraction estimates in terms of sublevel sets of these neural Lyapunov functions. The results are formally verified by the SMT solver dReal.  
+
+LyZNet has since been extended to broadly support automatic verification and synthesis of Lyapunov functions for stability analysis and control design. Usage and case studies can be found in [`/examples`](https://git.uwaterloo.ca/hybrid-systems-lab/lyznet/-/tree/develop/examples).
+
 
 ## Installation
 
