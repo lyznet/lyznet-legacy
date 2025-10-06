@@ -17,7 +17,7 @@ import warnings
 def generate_data(system, n_samples=None, v_max=200, 
                   overwrite=False, n_nodes=32, plot=True, 
                   transform="tanh", omega=None, T=1, eps=1e-7,
-                  X_MAX=1e+6):
+                  X_MAX=1e6, F_MAX=1e10):
     domain = system.domain
     d = len(domain)  
 
@@ -28,6 +28,11 @@ def generate_data(system, n_samples=None, v_max=200,
     def augmented_dynamics(t, z):
         # dz_ = list(system.f_numpy(*z[:-1]))
         dz_ = np.hstack(system.f_numpy(*z[:-1]))
+ 
+        # if np.linalg.norm(dz_) > F_MAX:
+        #     warnings.warn(f"|f(x)|_inf={np.max(np.abs(dz_)):.3e}" 
+        #                   f"> F_MAX={F_MAX:.1e} at x={z[:-1]}")
+
         if omega is not None: 
             z_tensor = torch.tensor([z[:-1]], dtype=torch.float32)  
             dz = omega(z_tensor).detach().numpy()
@@ -38,6 +43,7 @@ def generate_data(system, n_samples=None, v_max=200,
 
     def get_train_output(x, z, depth=0):
         # print("x: ", x)
+        f_norm = np.linalg.norm(np.asarray(system.f_numpy(*x), dtype=float).ravel())
         if np.linalg.norm(x) <= eps:
             if omega is not None:
                 # data generation for Lyapunov equation
@@ -50,12 +56,12 @@ def generate_data(system, n_samples=None, v_max=200,
             else:
                 y = np.tanh(20/v_max*z)  # tanh(20) is practically 1
                 z_T = z
-        elif z > v_max or np.linalg.norm(x) > X_MAX:
+        elif (z > v_max or np.linalg.norm(x) > X_MAX or f_norm > F_MAX):
             y = 1.0
             z_T = v_max  # the largest recorded value for unstable initial cdts 
         else:
             sol = solve_ivp(lambda t, z: augmented_dynamics(t, z), [0, T], 
-                            list(x) + [z], rtol=1e-6, atol=1e-9)
+                            list(x) + [z], rtol=1e-6, atol=1e-9)    
             current_x = np.array([sol.y[i][-1] for i in range(len(x))])
             current_z = sol.y[len(x)][-1]
             y, z_T = get_train_output(current_x, current_z, depth=depth+1)

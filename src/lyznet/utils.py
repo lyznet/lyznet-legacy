@@ -35,132 +35,347 @@ def tok():
         print("Tik was not called before Tok.")
 
 
-def find_ep(system, method="symbolic", num_attempts=10, u_value=None):
-    """
-    Find equilibrium points of a dynamical or control affine system.
+# def find_ep(system, method="symbolic", num_attempts=10, u_value=None):
+#     """
+#     Find equilibrium points of a dynamical or control affine system.
 
-    Parameters:
-    - system: DynamicalSystem or ControlAffineSystem
-    - method: str, "symbolic" or "numerical"
-    - num_attempts: int, number of random initial guesses for numerical method
-    - u_value: Control input value(s) to be used during equilibrium computation.
-               If None, defaults to zero control input.
+#     Parameters:
+#     - system: DynamicalSystem or ControlAffineSystem
+#     - method: str, "symbolic" or "numerical"
+#     - num_attempts: int, number of random initial guesses for numerical method
+#     - u_value: Control input value(s) to be used during equilibrium computation.
+#                If None, defaults to zero control input.
+
+#     Returns:
+#     - list of equilibrium points as lists of floats (x_e for control systems)
+#     """
+#     is_control_system = system.system_type == "ControlAffineSystem"
+
+#     if is_control_system:
+#         f = system.symbolic_f
+#         g = system.symbolic_g
+#         symbolic_vars = system.symbolic_vars
+
+#         # Handle control input
+#         if u_value is None:
+#             u_value = [0] * g.shape[1]  # Default to zero control input
+#         elif isinstance(u_value, (int, float)):
+#             u_value = [u_value] * g.shape[1]  # If scalar, replicate for all controls
+#         elif len(u_value) != g.shape[1]:
+#             raise ValueError("Length of u_value must match number of control inputs.")
+
+#         # Substitute control inputs into the dynamics
+#         control_vars = [sympy.symbols(f'u{i+1}') for i in range(g.shape[1])]
+#         control_subs = dict(zip(control_vars, u_value))
+#         full_dynamics = f + g @ sympy.Matrix(control_vars)
+#         full_dynamics = full_dynamics.subs(control_subs)
+#     else:
+#         f = system.symbolic_f
+#         symbolic_vars = system.symbolic_vars
+#         full_dynamics = f
+
+#     domain = system.domain
+
+#     if method == "symbolic":
+#         try:
+#             solutions = sympy.solve(full_dynamics, symbolic_vars, dict=True)
+#             if not solutions:
+#                 raise ValueError("No symbolic solutions found. Switching to numerical solving.")
+#             # Extract solutions within the domain
+#             equilibrium_points = []
+#             for sol in solutions:
+#                 # force simplification into rationals if possible
+#                 point_dict = {var: sympy.nsimplify(sol[var], rational=True) for var in symbolic_vars}
+
+#                 # use float for domain check only
+#                 point_vals = [float(point_dict[var].evalf()) for var in symbolic_vars]
+#                 if all(d[0] <= val <= d[1] for val, d in zip(point_vals, domain)):
+#                     equilibrium_points.append(point_dict)
+
+#             print("Equilibrium points found (symbolic):", equilibrium_points)
+#             return equilibrium_points
+
+#         except (NotImplementedError, ValueError) as e:
+#             print(f"Symbolic solving failed: {e}. Proceeding with numerical solving.")
+#             method = "numerical"
+
+#     if method == "numerical":
+#         if domain is None:
+#             raise ValueError("Domain must be specified for numerical method.")
+
+#         # Convert sympy expressions to numerical functions
+#         full_dynamics_numeric = sympy.lambdify(symbolic_vars, full_dynamics, modules='numpy')
+
+#         def wrapped_f_numeric(variables):
+#             return numpy.squeeze(full_dynamics_numeric(*variables))  # Unpack array into individual arguments
+
+#         equilibrium_points = []
+
+#         for _ in range(num_attempts):
+#             # Generate random initial guess within the domain
+#             initial_guess = numpy.array([numpy.random.uniform(d[0], d[1]) for d in domain])
+
+#             # Solve using a numerical root finder
+#             sol = scipy.optimize.root(wrapped_f_numeric, initial_guess)
+
+#             if sol.success:
+#                 eq_point = numpy.round(sol.x, decimals=6).tolist()
+#                 # Check if the solution is within the domain and unique
+#                 if all(d[0] <= val <= d[1] for val, d in zip(eq_point, domain)):
+#                     if eq_point not in equilibrium_points:
+#                         equilibrium_points.append(eq_point)
+
+#         print("Equilibrium points found: ", equilibrium_points)
+#         return equilibrium_points
+
+#     else:
+#         raise ValueError("Method must be 'symbolic' or 'numerical'.")
+
+
+# def find_ep(f, vars, domain, method="symbolic", num_attempts=10, tol=1e-6):
+#     """
+#     Returns: list[dict] each like {x1: val1, x2: val2, ...}
+#              - symbolic branch: SymPy numbers/expressions
+#              - numerical branch: Python floats
+#     """
+#     f = sympy.Matrix(f) if isinstance(f, list) else f
+#     symbolic_vars = vars
+#     domain = domain
+
+#     if is_control_system:
+#         g = system.symbolic_g
+#         if u_value is None:
+#             u_value = [0] * g.shape[1]
+#         elif isinstance(u_value, (int, float)):
+#             u_value = [u_value] * g.shape[1]
+#         elif len(u_value) != g.shape[1]:
+#             raise ValueError("Length of u_value must match number of control inputs.")
+#         u_syms = [sympy.symbols(f'u{i+1}') for i in range(g.shape[1])]
+#         full_dynamics = (f + g @ sympy.Matrix(u_syms)).subs(dict(zip(u_syms, u_value)))
+#     else:
+#         full_dynamics = f
+
+#     def in_domain(vals):
+#         return all(lo <= v <= hi for v, (lo, hi) in zip(vals, domain))
+
+#     if method == "symbolic":
+#         try:
+#             sols = sympy.solve(full_dynamics, symbolic_vars, dict=True)
+#             if not sols:
+#                 raise ValueError("No symbolic solutions.")
+#             eqs = []
+#             for sol in sols:
+#                 pt = {v: sympy.nsimplify(sol[v], rational=True) for v in symbolic_vars}
+#                 vals = [float(pt[v]) for v in symbolic_vars]
+#                 if in_domain(vals):
+#                     eqs.append(pt)
+#             return eqs
+#         except (NotImplementedError, ValueError) as e:
+#             print(f"Symbolic solving failed: {e}. Falling back to numerical.")
+#             method = "numerical"
+
+#     if method == "numerical":
+#         if domain is None:
+#             raise ValueError("Domain must be specified for numerical method.")
+#         f_num = sympy.lambdify(symbolic_vars, full_dynamics, modules='numpy')
+
+#         def wrapped_f_numeric(x):
+#             return numpy.squeeze(f_num(*x))  # x is 1D
+
+#         eqs = []
+#         seen = set()  # for de-dup
+#         for _ in range(num_attempts):
+#             x0 = numpy.array([numpy.random.uniform(lo, hi) for (lo, hi) in domain], dtype=float)
+#             sol = scipy.optimize.root(wrapped_f_numeric, x0)
+#             if sol.success:
+#                 x = sol.x.astype(float)
+#                 if in_domain(x):
+#                     # round for stable uniqueness check
+#                     key = tuple(numpy.round(x, int(max(0, -numpy.log10(tol)))))
+#                     if key not in seen:
+#                         seen.add(key)
+#                         eqs.append({v: float(val) for v, val in zip(symbolic_vars, x)})
+#         return eqs
+
+#     raise ValueError("Method must be 'symbolic' or 'numerical'.")
+
+
+import sympy as sp
+import numpy as np
+import scipy.optimize as opt
+
+def find_ep(f, vars, domain, method="symbolic", num_attempts=10, tol=1e-6):
+    """
+    Find equilibria of \dot{x} = f(x) within a box domain.
+
+    Args:
+        f: sympy.Matrix (n×1) or list of sympy exprs.
+        vars: list/tuple of sympy symbols [x1, x2, ...].
+        domain: list of [lo, hi] for each state.
+        method: "symbolic" or "numerical".
+        num_attempts: # random starts for numerical root finding.
+        tol: de-dup tolerance for numerical roots.
 
     Returns:
-    - list of equilibrium points as lists of floats (x_e for control systems)
+        List[Dict[sympy.Symbol, number]] — always dicts keyed by vars.
+        (Symbolic branch returns SymPy numbers; numerical returns floats.)
     """
-    is_control_system = system.system_type == "ControlAffineSystem"
+    f = sp.Matrix(f) if isinstance(f, list) else f
+    vars = list(vars)
 
-    if is_control_system:
-        f = system.symbolic_f
-        g = system.symbolic_g
-        symbolic_vars = system.symbolic_vars
-
-        # Handle control input
-        if u_value is None:
-            u_value = [0] * g.shape[1]  # Default to zero control input
-        elif isinstance(u_value, (int, float)):
-            u_value = [u_value] * g.shape[1]  # If scalar, replicate for all controls
-        elif len(u_value) != g.shape[1]:
-            raise ValueError("Length of u_value must match number of control inputs.")
-
-        # Substitute control inputs into the dynamics
-        control_vars = [sympy.symbols(f'u{i+1}') for i in range(g.shape[1])]
-        control_subs = dict(zip(control_vars, u_value))
-        full_dynamics = f + g @ sympy.Matrix(control_vars)
-        full_dynamics = full_dynamics.subs(control_subs)
-    else:
-        f = system.symbolic_f
-        symbolic_vars = system.symbolic_vars
-        full_dynamics = f
-
-    domain = system.domain
+    def in_domain(vals):
+        return all(lo <= v <= hi for v, (lo, hi) in zip(vals, domain))
 
     if method == "symbolic":
         try:
-            solutions = sympy.solve(full_dynamics, symbolic_vars, dict=True)
-            if not solutions:
-                raise ValueError("No symbolic solutions found. Switching to numerical solving.")
-            # Extract solutions within the domain
-            equilibrium_points = []
-            for sol in solutions:
-                # force simplification into rationals if possible
-                point_dict = {var: sympy.nsimplify(sol[var], rational=True) for var in symbolic_vars}
-
-                # use float for domain check only
-                point_vals = [float(point_dict[var].evalf()) for var in symbolic_vars]
-                if all(d[0] <= val <= d[1] for val, d in zip(point_vals, domain)):
-                    equilibrium_points.append(point_dict)
-
-            print("Equilibrium points found (symbolic):", equilibrium_points)
-            return equilibrium_points
-
+            sols = sp.solve(f, vars, dict=True)
+            if not sols:
+                raise ValueError("No symbolic solutions.")
+            eqs = []
+            for sol in sols:
+                pt = {v: sp.nsimplify(sol[v], rational=True) for v in vars}
+                vals = [float(pt[v]) for v in vars]  # for domain check only
+                if in_domain(vals):
+                    eqs.append(pt)
+            return eqs
         except (NotImplementedError, ValueError) as e:
-            print(f"Symbolic solving failed: {e}. Proceeding with numerical solving.")
+            print(f"Symbolic solving failed: {e}. Falling back to numerical. ({e})")
             method = "numerical"
 
     if method == "numerical":
         if domain is None:
             raise ValueError("Domain must be specified for numerical method.")
+        f_num = sp.lambdify(vars, f, modules="numpy")
 
-        # Convert sympy expressions to numerical functions
-        full_dynamics_numeric = sympy.lambdify(symbolic_vars, full_dynamics, modules='numpy')
+        def wrapped_f_numeric(x):
+            return np.squeeze(f_num(*x))
 
-        def wrapped_f_numeric(variables):
-            return numpy.squeeze(full_dynamics_numeric(*variables))  # Unpack array into individual arguments
-
-        equilibrium_points = []
-
+        eqs, seen = [], set()
+        round_digits = int(max(0, -np.log10(tol)))
         for _ in range(num_attempts):
-            # Generate random initial guess within the domain
-            initial_guess = numpy.array([numpy.random.uniform(d[0], d[1]) for d in domain])
-
-            # Solve using a numerical root finder
-            sol = scipy.optimize.root(wrapped_f_numeric, initial_guess)
-
+            x0 = np.array([np.random.uniform(lo, hi) for (lo, hi) in domain], dtype=float)
+            sol = opt.root(wrapped_f_numeric, x0)
             if sol.success:
-                eq_point = numpy.round(sol.x, decimals=6).tolist()
-                # Check if the solution is within the domain and unique
-                if all(d[0] <= val <= d[1] for val, d in zip(eq_point, domain)):
-                    if eq_point not in equilibrium_points:
-                        equilibrium_points.append(eq_point)
+                x = sol.x.astype(float)
+                if in_domain(x):
+                    key = tuple(np.round(x, round_digits))
+                    if key not in seen:
+                        seen.add(key)
+                        eqs.append({v: float(val) for v, val in zip(vars, x)})
+        return eqs
 
-        print("Equilibrium points found: ", equilibrium_points)
-        return equilibrium_points
-
-    else:
-        raise ValueError("Method must be 'symbolic' or 'numerical'.")
+    raise ValueError("Method must be 'symbolic' or 'numerical'.")
 
 
-def build_local_system_from_ep(world_system, ep, vars_sym):
+def shift_system_to_origin(f, vars, ep, g=None):
     """
-    world_system: existing DynamicalSystem built with f(x) and world domain
-    ep: one equilibrium, either {x1: val1, x2: val2, ...} or [val1, val2, ...]
-    vars_sym: [x1, x2, ...] in the same order used in f
-    returns: new DynamicalSystem with z = x - ep (EP at 0), plus ep stored
+    Return shifted fields f̃(z)=f(z+ep) and (optionally) g̃(z)=g(z+ep).
+    - f: sympy.Matrix or list of sympy Expr
+    - vars: list/tuple of sympy Symbols [x1, x2, ...]
+    - ep: dict {xi: val} or sequence [val_i] matching vars
+    - g: optional sympy.Matrix or list (same shape as g(x))
     """
-    # --- coerce ep values in correct order ---
+    f = sp.Matrix(f) if not isinstance(f, sp.MatrixBase) else f
+    vars = list(vars)
+
+    # normalize ep → dict {xi: value}
     if isinstance(ep, dict):
-        ep_vals = [ep[v] for v in vars_sym]              # SymPy numbers ok
+        ep_map = {xi: sp.nsimplify(ep[xi]) for xi in vars}
     else:
-        ep_vals = list(ep)
+        if len(ep) != len(vars):
+            raise ValueError("ep length must match number of state variables.")
+        ep_map = {xi: sp.nsimplify(val) for xi, val in zip(vars, ep)}
 
-    # --- shift dynamics: f_local(z) = f(z + ep) ---
-    subs = {v: v + val for v, val in zip(vars_sym, ep_vals)}
-    f_local = sp.simplify(world_system.symbolic_f.subs(subs))
+    # substitution x = z + ep (we reuse the same symbol names for z)
+    subs_x = {xi: xi + ep_map[xi] for xi in vars}
 
-    # --- shift domain: Dz = { z | z + ep in Dx } ---
-    # keep as floats for downstream numeric sampling
-    ep_float = [float(sp.N(val)) for val in ep_vals]
-    domain_local = [[lo - e, hi - e] for (lo, hi), e in zip(world_system.domain, ep_float)]
+    f_shifted = sp.simplify(f.subs(subs_x))
+    
+    if g is None: 
+        return f_shifted
+    else: 
+        g_shifted = None if g is None else sp.simplify(sp.Matrix(g).subs(subs_x))
+        return f_shifted, g_shifted
 
-    # --- build local system ---
-    local_system = lyznet.DynamicalSystem(f_local, domain_local, world_system.name + "_local")
-    local_system.ep = np.array(ep_float, dtype=float)       # stash world EP
-    local_system.domain_world = world_system.domain         # for plotting if needed
-    local_system.vars_world = vars_sym                      # optional
 
-    return local_system
+def scale_system(f, vars, M):
+    """
+    Scale system \\dot{x} = f(x) on [-M,M]^n into [-1,1]^n, 
+    but keep the same variable names (x1, x2, ...).
+
+    Args:
+        f (sympy.Matrix or list): vector field f(x)
+        vars (list[sympy.Symbol]): [x1, x2, ...]
+        M (float): scaling factor
+
+    Returns:
+        f_scaled (sympy.Matrix) in the same variables
+    """
+    f = sp.Matrix(f)
+
+    # make dummy symbols to avoid clash: z1, z2, ...
+    z_vars = [sp.symbols(f'z{i+1}') for i in range(len(vars))]
+
+    # substitute x -> M*z
+    subs_x = {x: M*z for x, z in zip(vars, z_vars)}
+    f_scaled_tmp = (1.0/M) * f.subs(subs_x)
+
+    # relabel z back to x
+    back_subs = {z: x for x, z in zip(vars, z_vars)}
+    f_scaled = sp.simplify(f_scaled_tmp.subs(back_subs))
+
+    return f_scaled
+
+
+# def shift_system_to_origin(
+#     f, symbolic_vars, ep, *, g=None, domain=None
+# ):
+#     """
+#     Create z-coordinates with z = x - ep and return dynamics evaluated at x = z + ep.
+
+#     Args:
+#         f (sympy.Matrix or list): vector field f(x)
+#         symbolic_vars (list[sympy.Symbol]): [x1, x2, ...]
+#         ep (dict or sequence): equilibrium point; preferably {x_i: val_i}
+#         g (sympy.Matrix or list or None): input matrix g(x) (optional)
+#         domain (list[[lo, hi]] or None): state bounds (optional)
+
+#     Returns:
+#         f_shifted (sympy.Matrix)
+#         g_shifted (sympy.Matrix or None)
+#         domain_shifted (list[[lo, hi]] or None)
+#     """
+#     # normalise ep to a dict {x_i: val_i}
+#     if isinstance(ep, dict):
+#         ep_map = {v: sympy.nsimplify(ep[v]) for v in symbolic_vars}
+#     else:
+#         if len(ep) != len(symbolic_vars):
+#             raise ValueError("ep length must match number of state variables.")
+#         ep_map = {v: sympy.nsimplify(val) for v, val in zip(symbolic_vars, ep)}
+
+#     subs_x = {v: v + ep_map[v] for v in symbolic_vars}
+
+#     # shift f
+#     f = sympy.Matrix(f)
+#     f_shifted = sympy.simplify(f.subs(subs_x))
+
+#     # shift g if provided
+#     g_shifted = None
+#     if g is not None:
+#         g_shifted = sympy.simplify(sympy.Matrix(g).subs(subs_x))
+
+#     # shift domain if provided: z = x - ep → bounds shift by (-ep)
+#     domain_shifted = None
+#     if domain is not None:
+#         ep_vals = [float(sympy.N(ep_map[v])) for v in symbolic_vars]
+#         if len(domain) != len(ep_vals):
+#             raise ValueError("domain length must match number of state variables.")
+#         domain_shifted = [
+#             [float(lo - e), float(hi - e)]
+#             for (lo, hi), e in zip(domain, ep_vals)
+#         ]
+
+#     return f_shifted, g_shifted, domain_shifted
 
 
 def is_controllable(A, B):
@@ -822,14 +1037,13 @@ def make_patched_clbf_numpy(V_numpy, H_numpy, eps, scale, grad_V_numpy=None, gra
 
     grad_* callables should accept (N,d) or (x1,...,xd) and return shape (N,d) (or a tuple/list of d arrays).
     """
-    import numpy as np
     assert 0.0 < eps < 1.0
     inv_eps2 = 1.0 / (eps * eps)
 
     def _stack_inputs(*args):
         if len(args) == 1:
-            return np.atleast_2d(args[0])
-        return np.column_stack([np.asarray(a).ravel() for a in args])
+            return numpy.atleast_2d(args[0])
+        return numpy.column_stack([numpy.asarray(a).ravel() for a in args])
 
     def _call_vec(func, X):
         try:
@@ -837,13 +1051,13 @@ def make_patched_clbf_numpy(V_numpy, H_numpy, eps, scale, grad_V_numpy=None, gra
         except TypeError:
             cols = [X[:, i] for i in range(X.shape[1])]
             y = func(*cols)
-        return np.asarray(y, dtype=float).reshape(-1)
+        return numpy.asarray(y, dtype=float).reshape(-1)
 
     def _call_grad(func, X):
         """Normalize grad outputs to shape (N,d)."""
         try:
             G = func(X)  # (N,d) or (d,) for single point
-            G = np.asarray(G, dtype=float)
+            G = numpy.asarray(G, dtype=float)
             if G.ndim == 1:
                 # Could be (d,) at a single point; expand to (1,d)
                 G = G.reshape(1, -1)
@@ -853,14 +1067,14 @@ def make_patched_clbf_numpy(V_numpy, H_numpy, eps, scale, grad_V_numpy=None, gra
         except TypeError:
             cols = [X[:, i] for i in range(X.shape[1])]
             parts = func(*cols)  # tuple/list of d arrays
-            parts = [np.asarray(p, dtype=float).reshape(-1) for p in parts]
-            return np.column_stack(parts)
+            parts = [numpy.asarray(p, dtype=float).reshape(-1) for p in parts]
+            return numpy.column_stack(parts)
 
     def bump_of_H(H):
-        b = np.zeros_like(H)
+        b = numpy.zeros_like(H)
         mid = (H > 1.0 - eps) & (H < 1.0)
         t = (eps * eps) - (H - 1.0) ** 2
-        b[mid] = np.exp(-1.0 / t[mid] + inv_eps2)
+        b[mid] = numpy.exp(-1.0 / t[mid] + inv_eps2)
         b[H >= 1.0] = 1.0
         return b
 
@@ -869,11 +1083,11 @@ def make_patched_clbf_numpy(V_numpy, H_numpy, eps, scale, grad_V_numpy=None, gra
         ∇b = b * [ 2(1 - H) / (eps^2 - (H-1)^2)^2 ] * ∇H  on 1-eps < H < 1, else 0.
         """
         N, d = gradH.shape
-        gb = np.zeros((N, d), dtype=float)
+        gb = numpy.zeros((N, d), dtype=float)
         mid = (H > 1.0 - eps) & (H < 1.0)
-        if np.any(mid):
+        if numpy.any(mid):
             t = (eps * eps) - (H[mid] - 1.0) ** 2
-            b_mid = np.exp(-1.0 / t + inv_eps2)
+            b_mid = numpy.exp(-1.0 / t + inv_eps2)
             coef = b_mid * (2.0 * (1.0 - H[mid]) / (t * t))  # shape (K,)
             gb[mid, :] = coef[:, None] * gradH[mid, :]
         return gb

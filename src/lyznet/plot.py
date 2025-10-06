@@ -11,11 +11,7 @@ import lyznet
 from tqdm import tqdm
 from matplotlib.lines import Line2D 
 
-
 plt.rcParams['pdf.fonttype'] = 42
-rc('font', **{'family': 'Linux Libertine O'})
-plt.rcParams['font.size'] = 24
-plt.rcParams['mathtext.fontset'] = 'stix'
 
 device = 'cuda' if torch.cuda.is_available() else 'cpu'
 
@@ -364,7 +360,7 @@ def plot_V(system, net=None, model_path=None, V_list=None, c_lists=None,
            obstacles=None, plot_control=True, h=None, bias_correction=False,
            surface_func=None, proj=(0, 1), data=None, data_labels=None,
            data_paths=None, title_surface="Learned Lyapunov Function",
-           title_contour="Level sets", barrier=None, plot_barrier=None):
+           title_contour="Level Sets", barrier=None, plot_barrier=None):
 
     domain = system.domain
     d = len(system.symbolic_vars)
@@ -453,14 +449,6 @@ def plot_V(system, net=None, model_path=None, V_list=None, c_lists=None,
         x2 = np.linspace(*domain[j], 200)
         x1, x2 = np.meshgrid(x1, x2)
 
-        # # Plots are projected to (x1,x2) plane. Set other dimensions to zero.
-        # zero_dims = d - 2
-        # x_dims = [np.zeros_like(x1) for _ in range(zero_dims)]
-        # # Stack x1, x2, and zero dimensions to form the input tensor
-        # input_array = np.vstack(
-        #     [x1.ravel(), x2.ravel()] + [x_dim.ravel() for x_dim in x_dims]
-        # ).T
-
         # other dims set to 0
         coord_list = []
         for k in range(d):
@@ -509,8 +497,6 @@ def plot_V(system, net=None, model_path=None, V_list=None, c_lists=None,
         ax1 = fig.add_subplot(121, projection="3d")
         if V_test is not None:
             ax1.plot_surface(x1, x2, V_test)  # Plot the learned function
-        # ax1.set_xlabel(r"$x_1$", fontsize=24)
-        # ax1.set_ylabel(r"$x_2$", fontsize=24)
         ax1.set_xlabel(fr"$x_{i+1}$", fontsize=24)
         ax1.set_ylabel(fr"$x_{j+1}$", fontsize=24)
 
@@ -522,48 +508,10 @@ def plot_V(system, net=None, model_path=None, V_list=None, c_lists=None,
 
         # Subplot 2: Contour plot of target set and level sets
         ax2 = fig.add_subplot(122)
-
-        # if V_list is not None and c_lists is not None:
-        #     color_list = ['g', 'b', 'c', 'm', 'y', 'k']  # Add more colors if needed
-        #     for func, levels, color in zip(V_list, c_lists, color_list):
-        #         func_input_split = np.split(input_array, input_array.shape[1], axis=1)
-        #         func_eval = func(*func_input_split).reshape(x1.shape)
-        #         ax2.contour(x1, x2, func_eval, levels=levels,
-        #                     colors=color, linewidths=2, linestyles='-.')
-
-        # if V_list is not None and c_lists is not None:
-        #     color_list = ['g', 'b', 'c', 'm', 'y', 'k']
-        #     contour_handles = []
-        #     contour_labels = []
-        #     for k, (func, levels, color) in enumerate(zip(V_list, c_lists, color_list)):
-        #         func_input_split = np.split(input_array, input_array.shape[1], axis=1)
-        #         func_eval = func(*func_input_split).reshape(x1.shape)
-        #         cs = ax2.contour(x1, x2, func_eval, levels=levels,
-        #                          colors=color, linewidths=2, linestyles='-.')
-        #         contour_handles.append(cs.collections[0])  # first level's artist
-        #         label = V_labels[k] if V_labels and k < len(V_labels) else f"V{k+1}(x)"
-        #         contour_labels.append(label)
-        #     if contour_labels:
-        #         ax2.legend(contour_handles, contour_labels, loc="best", fontsize=10)
-
-        # if V_list is not None and c_lists is not None:
-        #     color_list = ['g', 'b', 'c', 'm', 'y', 'k']
-        #     for k, (func, levels, color) in enumerate(zip(V_list, c_lists, color_list)):
-        #         func_input_split = np.split(input_array, input_array.shape[1], axis=1)
-        #         func_eval = func(*func_input_split).reshape(x1.shape)
-        #         cs = ax2.contour(
-        #             x1, x2, func_eval, levels=levels,
-        #             colors=color, linewidths=2, linestyles='-.'
-        #         )
-        #         # attach label directly to contour for legend
-        #         label = V_labels[k] if V_labels and k < len(V_labels) else f"V{k+1}(x)"
-        #         cs.collections[0].set_label(label)
-
-        #     ax2.legend(loc="best", fontsize=10)
-
+        handles, labels = [], []
         if V_list is not None and c_lists is not None:
             color_list = ['g', 'b', 'c', 'm', 'y', 'k']
-            handles, labels = [], []
+            # handles, labels = [], []
             for k, (func, levels, color) in enumerate(zip(V_list, c_lists, color_list)):
                 func_input_split = np.split(input_array, input_array.shape[1], axis=1)
                 func_eval = func(*func_input_split).reshape(x1.shape)
@@ -632,13 +580,6 @@ def plot_V(system, net=None, model_path=None, V_list=None, c_lists=None,
                               step_size=0.02, save_csv=True,
                               closed_loop_f_numpy=closed_loop_f_numpy)
 
-    # if data_paths:
-    #     paths = data_paths if isinstance(data_paths, (list, tuple)) else [data_paths]
-    #     for path in paths:
-    #         df = pd.read_csv(path, header=None)
-    #         xg, yg = df.iloc[:, 0], df.iloc[:, 1]
-    #         ax2.plot(xg, yg, ".", ms=3, color="deepskyblue")
-
     if data_paths:
         paths = data_paths if isinstance(data_paths, (list, tuple)) else [data_paths]
         path_labels = data_labels if isinstance(data_labels, (list, tuple)) else [None] * len(paths)
@@ -661,9 +602,6 @@ def plot_V(system, net=None, model_path=None, V_list=None, c_lists=None,
             if data_labels:
                 handles.append(hdl)
                 labels.append(hdl.get_label())
-
-        # if any(labels):
-        #     ax2.legend()
 
     if data_labels:
         ax2.legend(handles, labels, loc="best", fontsize=10)

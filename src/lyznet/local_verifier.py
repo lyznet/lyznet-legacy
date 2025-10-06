@@ -115,7 +115,8 @@ def compositional_local_stability_verifier(system, tol=1e-4, accuracy=1e-5):
     return c_best
 
 
-def local_stability_verifier(system, tol=1e-4, accuracy=1e-5, h=None):
+def local_stability_verifier(system, tol=1e-4, accuracy=1e-5, h=None, 
+                             c_max=1000):
     eigenvalues = np.linalg.eigvals(system.A)
     if system.system_type == "DiscreteDynamicalSystem":
         if any(np.abs(ev) > 1 + 1e-7 for ev in eigenvalues):
@@ -243,7 +244,7 @@ def local_stability_verifier(system, tol=1e-4, accuracy=1e-5, h=None):
 
     start_time = time.time()
     c_best = lyznet.utils.bisection_glb(
-        Check_local_stability, 0, 1000, accuracy
+        Check_local_stability, 0, c_max, accuracy
         )
     end_time = time.time()
     print(f"Largest level set x^T*P*x <= {c_best} verified by linearization.")
@@ -264,7 +265,7 @@ def local_stabilization_verifier(system, tol=1e-4, accuracy=1e-5, c_max=1000,
     # use P from LQR solution instead of solving P again
     closed_loop_sys.P = system.P
     c1_P = lyznet.local_stability_verifier(closed_loop_sys, h=h, 
-                                           accuracy=accuracy)
+                                           accuracy=accuracy, c_max=c_max)
     c2_P = lyznet.quadratic_reach_verifier(closed_loop_sys, c1_P, c_max=c_max,
                                            accuracy=accuracy, h=h)
     return c2_P
