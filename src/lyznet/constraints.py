@@ -2,6 +2,7 @@ import numpy as np
 import sympy as sp
 import time
 import lyznet
+import torch
 
 
 def build_constraints(h_sympy, symbols, tau=8, return_grad=False):
@@ -13,7 +14,15 @@ def build_constraints(h_sympy, symbols, tau=8, return_grad=False):
     else:
         h_softmax_sympy = (1.0 / tau) * sp.log(sum(sp.exp(tau * h) for h in h_sympy))
 
-    h_softmax_numpy = sp.lambdify(symbols, h_softmax_sympy, modules="numpy")
+    # h_softmax_numpy = sp.lambdify(symbols, h_softmax_sympy, modules="numpy")
+
+    _h = sp.lambdify(symbols, h_softmax_sympy, modules="numpy")
+    
+    def h_softmax_numpy(*args):
+        if len(args) == 1:
+            xi = np.asarray(args[0], dtype=float).ravel()
+            return _h(*xi)
+        return _h(*args)
 
     # exact h_max for plotting (scalar xi->float)
     h_np_funcs = [sp.lambdify(symbols, h, modules="numpy") for h in h_sympy]
@@ -28,6 +37,74 @@ def build_constraints(h_sympy, symbols, tau=8, return_grad=False):
         return h_numpy, h_softmax_numpy, h_softmax_sympy, grad_h_softmax_numpy
 
     return h_numpy, h_softmax_numpy, h_softmax_sympy
+
+
+def build_constrained_dynamics(system, h_sympy, factor=0.1):
+    """
+    Scale dynamics by multiplier = 1 - max_i h_i(x). If no constraints, multiplier = 1.
+
+    Returns:
+        f_numpy(*x) -> np.ndarray (n,)
+        f_torch(X[N,n]) -> torch.Tensor [N,n]
+    """
+    symbols = tuple(system.symbolic_vars)
+
+    # h list
+    h_list = list(h_sympy) if isinstance(h_sympy, (list, tuple)) else [h_sympy]
+
+    # base dynamics (no scaling baked in)
+    f_base_syms = list(system.symbolic_f)
+    f_base_numpy = sp.lambdify(symbols, sp.Matrix(f_base_syms), modules='numpy')
+    f_base_torch_funcs = [sp.lambdify(symbols, fi, modules=[torch]) for fi in f_base_syms]
+
+    # lambdas for constraints
+    h_numpy_funcs = [sp.lambdify(symbols, hi, modules='numpy') for hi in h_list]
+    h_torch_funcs = [sp.lambdify(symbols, hi, modules=[torch]) for hi in h_list]
+
+    # NumPy wrapper (scalar inputs)
+    def f_numpy(*args):
+        import numpy as np
+        F_base = np.array(f_base_numpy(*args), dtype=float).reshape(-1)
+        if len(h_numpy_funcs) == 0:
+            mult = 1.0
+        else:
+            h_vals = [float(hf(*args)) for hf in h_numpy_funcs]
+            mult = 1.0 - max(h_vals)
+        return factor * mult * F_base
+
+    # Torch wrapper (batched inputs X[N, n])
+    def f_torch(X):
+        # base dynamics
+        cols = []
+        args = [X[:, i] for i in range(X.shape[1])]
+        for fn in f_base_torch_funcs:
+            v = fn(*args)
+            if not torch.is_tensor(v):
+                v = torch.as_tensor(v, dtype=X.dtype, device=X.device)
+            if v.ndim == 0:
+                v = v.expand(X.shape[0])
+            cols.append(v)
+        F_base = torch.stack(cols, dim=1)
+
+        # multiplier = 1 - max_i h_i(x)
+        if len(h_torch_funcs) == 0:
+            mult = torch.ones((X.shape[0],), dtype=F_base.dtype, device=F_base.device)
+        else:
+            h_cols = []
+            for hf in h_torch_funcs:
+                hv = hf(*args)
+                if not torch.is_tensor(hv):
+                    hv = torch.as_tensor(hv, dtype=X.dtype, device=X.device)
+                if hv.ndim == 0:
+                    hv = hv.expand(X.shape[0])
+                h_cols.append(hv)
+            H = torch.stack(h_cols, dim=1)  # [N, k]
+            h_max = torch.max(H, dim=1).values  # [N]
+            mult = 1.0 - h_max
+
+        return factor * mult.unsqueeze(1) * F_base
+
+    return f_numpy, f_torch
 
 
 def add_domain_constraints(h_list, symbols, domain):

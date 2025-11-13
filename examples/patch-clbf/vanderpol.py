@@ -81,5 +81,5 @@ lyznet.plot_V(system,
               barrier=patched_clbf_numpy,
               title_surface="Patched CLBF",
               title_contour="Phase Portrait",
-              T=15, N=50
+              T=15, N=50, method='LSODA'
               )

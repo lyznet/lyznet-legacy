@@ -93,5 +93,5 @@ lyznet.plot_V(system,
               title_surface="Patched CLBF",
               title_contour="Phase Portrait",
               data_paths=["2d_nonlinear.csv"],
-              T=50, N=50
+              T=50, N=50, method='LSODA'
               )

@@ -35,178 +35,10 @@ def tok():
         print("Tik was not called before Tok.")
 
 
-# def find_ep(system, method="symbolic", num_attempts=10, u_value=None):
-#     """
-#     Find equilibrium points of a dynamical or control affine system.
-
-#     Parameters:
-#     - system: DynamicalSystem or ControlAffineSystem
-#     - method: str, "symbolic" or "numerical"
-#     - num_attempts: int, number of random initial guesses for numerical method
-#     - u_value: Control input value(s) to be used during equilibrium computation.
-#                If None, defaults to zero control input.
-
-#     Returns:
-#     - list of equilibrium points as lists of floats (x_e for control systems)
-#     """
-#     is_control_system = system.system_type == "ControlAffineSystem"
-
-#     if is_control_system:
-#         f = system.symbolic_f
-#         g = system.symbolic_g
-#         symbolic_vars = system.symbolic_vars
-
-#         # Handle control input
-#         if u_value is None:
-#             u_value = [0] * g.shape[1]  # Default to zero control input
-#         elif isinstance(u_value, (int, float)):
-#             u_value = [u_value] * g.shape[1]  # If scalar, replicate for all controls
-#         elif len(u_value) != g.shape[1]:
-#             raise ValueError("Length of u_value must match number of control inputs.")
-
-#         # Substitute control inputs into the dynamics
-#         control_vars = [sympy.symbols(f'u{i+1}') for i in range(g.shape[1])]
-#         control_subs = dict(zip(control_vars, u_value))
-#         full_dynamics = f + g @ sympy.Matrix(control_vars)
-#         full_dynamics = full_dynamics.subs(control_subs)
-#     else:
-#         f = system.symbolic_f
-#         symbolic_vars = system.symbolic_vars
-#         full_dynamics = f
-
-#     domain = system.domain
-
-#     if method == "symbolic":
-#         try:
-#             solutions = sympy.solve(full_dynamics, symbolic_vars, dict=True)
-#             if not solutions:
-#                 raise ValueError("No symbolic solutions found. Switching to numerical solving.")
-#             # Extract solutions within the domain
-#             equilibrium_points = []
-#             for sol in solutions:
-#                 # force simplification into rationals if possible
-#                 point_dict = {var: sympy.nsimplify(sol[var], rational=True) for var in symbolic_vars}
-
-#                 # use float for domain check only
-#                 point_vals = [float(point_dict[var].evalf()) for var in symbolic_vars]
-#                 if all(d[0] <= val <= d[1] for val, d in zip(point_vals, domain)):
-#                     equilibrium_points.append(point_dict)
-
-#             print("Equilibrium points found (symbolic):", equilibrium_points)
-#             return equilibrium_points
-
-#         except (NotImplementedError, ValueError) as e:
-#             print(f"Symbolic solving failed: {e}. Proceeding with numerical solving.")
-#             method = "numerical"
-
-#     if method == "numerical":
-#         if domain is None:
-#             raise ValueError("Domain must be specified for numerical method.")
-
-#         # Convert sympy expressions to numerical functions
-#         full_dynamics_numeric = sympy.lambdify(symbolic_vars, full_dynamics, modules='numpy')
-
-#         def wrapped_f_numeric(variables):
-#             return numpy.squeeze(full_dynamics_numeric(*variables))  # Unpack array into individual arguments
-
-#         equilibrium_points = []
-
-#         for _ in range(num_attempts):
-#             # Generate random initial guess within the domain
-#             initial_guess = numpy.array([numpy.random.uniform(d[0], d[1]) for d in domain])
-
-#             # Solve using a numerical root finder
-#             sol = scipy.optimize.root(wrapped_f_numeric, initial_guess)
-
-#             if sol.success:
-#                 eq_point = numpy.round(sol.x, decimals=6).tolist()
-#                 # Check if the solution is within the domain and unique
-#                 if all(d[0] <= val <= d[1] for val, d in zip(eq_point, domain)):
-#                     if eq_point not in equilibrium_points:
-#                         equilibrium_points.append(eq_point)
-
-#         print("Equilibrium points found: ", equilibrium_points)
-#         return equilibrium_points
-
-#     else:
-#         raise ValueError("Method must be 'symbolic' or 'numerical'.")
-
-
-# def find_ep(f, vars, domain, method="symbolic", num_attempts=10, tol=1e-6):
-#     """
-#     Returns: list[dict] each like {x1: val1, x2: val2, ...}
-#              - symbolic branch: SymPy numbers/expressions
-#              - numerical branch: Python floats
-#     """
-#     f = sympy.Matrix(f) if isinstance(f, list) else f
-#     symbolic_vars = vars
-#     domain = domain
-
-#     if is_control_system:
-#         g = system.symbolic_g
-#         if u_value is None:
-#             u_value = [0] * g.shape[1]
-#         elif isinstance(u_value, (int, float)):
-#             u_value = [u_value] * g.shape[1]
-#         elif len(u_value) != g.shape[1]:
-#             raise ValueError("Length of u_value must match number of control inputs.")
-#         u_syms = [sympy.symbols(f'u{i+1}') for i in range(g.shape[1])]
-#         full_dynamics = (f + g @ sympy.Matrix(u_syms)).subs(dict(zip(u_syms, u_value)))
-#     else:
-#         full_dynamics = f
-
-#     def in_domain(vals):
-#         return all(lo <= v <= hi for v, (lo, hi) in zip(vals, domain))
-
-#     if method == "symbolic":
-#         try:
-#             sols = sympy.solve(full_dynamics, symbolic_vars, dict=True)
-#             if not sols:
-#                 raise ValueError("No symbolic solutions.")
-#             eqs = []
-#             for sol in sols:
-#                 pt = {v: sympy.nsimplify(sol[v], rational=True) for v in symbolic_vars}
-#                 vals = [float(pt[v]) for v in symbolic_vars]
-#                 if in_domain(vals):
-#                     eqs.append(pt)
-#             return eqs
-#         except (NotImplementedError, ValueError) as e:
-#             print(f"Symbolic solving failed: {e}. Falling back to numerical.")
-#             method = "numerical"
-
-#     if method == "numerical":
-#         if domain is None:
-#             raise ValueError("Domain must be specified for numerical method.")
-#         f_num = sympy.lambdify(symbolic_vars, full_dynamics, modules='numpy')
-
-#         def wrapped_f_numeric(x):
-#             return numpy.squeeze(f_num(*x))  # x is 1D
-
-#         eqs = []
-#         seen = set()  # for de-dup
-#         for _ in range(num_attempts):
-#             x0 = numpy.array([numpy.random.uniform(lo, hi) for (lo, hi) in domain], dtype=float)
-#             sol = scipy.optimize.root(wrapped_f_numeric, x0)
-#             if sol.success:
-#                 x = sol.x.astype(float)
-#                 if in_domain(x):
-#                     # round for stable uniqueness check
-#                     key = tuple(numpy.round(x, int(max(0, -numpy.log10(tol)))))
-#                     if key not in seen:
-#                         seen.add(key)
-#                         eqs.append({v: float(val) for v, val in zip(symbolic_vars, x)})
-#         return eqs
-
-#     raise ValueError("Method must be 'symbolic' or 'numerical'.")
-
-
-import sympy as sp
-import numpy as np
-import scipy.optimize as opt
-
-def find_ep(f, vars, domain, method="symbolic", num_attempts=10, tol=1e-6):
+def find_ep(f, domain, method="symbolic", vars=None,
+            num_attempts=10, tol=1e-6):
     """
-    Find equilibria of \dot{x} = f(x) within a box domain.
+    Find equilibria of dot{x} = f(x) within a box domain.
 
     Args:
         f: sympy.Matrix (n×1) or list of sympy exprs.
@@ -220,20 +52,28 @@ def find_ep(f, vars, domain, method="symbolic", num_attempts=10, tol=1e-6):
         List[Dict[sympy.Symbol, number]] — always dicts keyed by vars.
         (Symbolic branch returns SymPy numbers; numerical returns floats.)
     """
-    f = sp.Matrix(f) if isinstance(f, list) else f
-    vars = list(vars)
+    f = sympy.Matrix(f) if isinstance(f, list) else f
+
+    # --- infer state symbols if not given ---
+    if vars is None:
+        free_syms = f.free_symbols
+        if not free_syms:
+            raise ValueError("Could not infer state symbols from f.")
+        vars = sorted(list(free_syms), key=lambda s: s.name)
+    else:
+        vars = list(vars)
 
     def in_domain(vals):
         return all(lo <= v <= hi for v, (lo, hi) in zip(vals, domain))
 
     if method == "symbolic":
         try:
-            sols = sp.solve(f, vars, dict=True)
+            sols = sympy.solve(f, vars, dict=True)
             if not sols:
                 raise ValueError("No symbolic solutions.")
             eqs = []
             for sol in sols:
-                pt = {v: sp.nsimplify(sol[v], rational=True) for v in vars}
+                pt = {v: sympy.nsimplify(sol[v], rational=True) for v in vars}
                 vals = [float(pt[v]) for v in vars]  # for domain check only
                 if in_domain(vals):
                     eqs.append(pt)
@@ -245,20 +85,20 @@ def find_ep(f, vars, domain, method="symbolic", num_attempts=10, tol=1e-6):
     if method == "numerical":
         if domain is None:
             raise ValueError("Domain must be specified for numerical method.")
-        f_num = sp.lambdify(vars, f, modules="numpy")
+        f_num = sympy.lambdify(vars, f, modules="numpy")
 
         def wrapped_f_numeric(x):
-            return np.squeeze(f_num(*x))
+            return numpy.squeeze(f_num(*x))
 
         eqs, seen = [], set()
-        round_digits = int(max(0, -np.log10(tol)))
+        round_digits = int(max(0, -numpy.log10(tol)))
         for _ in range(num_attempts):
-            x0 = np.array([np.random.uniform(lo, hi) for (lo, hi) in domain], dtype=float)
-            sol = opt.root(wrapped_f_numeric, x0)
+            x0 = numpy.array([numpy.random.uniform(lo, hi) for (lo, hi) in domain], dtype=float)
+            sol = scipy.optimize.root(wrapped_f_numeric, x0)
             if sol.success:
                 x = sol.x.astype(float)
                 if in_domain(x):
-                    key = tuple(np.round(x, round_digits))
+                    key = tuple(numpy.round(x, round_digits))
                     if key not in seen:
                         seen.add(key)
                         eqs.append({v: float(val) for v, val in zip(vars, x)})
@@ -267,116 +107,377 @@ def find_ep(f, vars, domain, method="symbolic", num_attempts=10, tol=1e-6):
     raise ValueError("Method must be 'symbolic' or 'numerical'.")
 
 
-def shift_system_to_origin(f, vars, ep, g=None):
+def shift_system_to_origin(
+    f, ep, g=None, u_ep=None, vars=None,
+    zero_const=True, chop_tol=None
+):
     """
-    Return shifted fields f̃(z)=f(z+ep) and (optionally) g̃(z)=g(z+ep).
-    - f: sympy.Matrix or list of sympy Expr
-    - vars: list/tuple of sympy Symbols [x1, x2, ...]
-    - ep: dict {xi: val} or sequence [val_i] matching vars
-    - g: optional sympy.Matrix or list (same shape as g(x))
+    Shift around x=ep and optionally absorb constant u_ep.
+    If zero_const=True, force f(0)=0 exactly.
+    If chop_tol is a float, prune tiny Float coefficients |c|<chop_tol to 0.
     """
-    f = sp.Matrix(f) if not isinstance(f, sp.MatrixBase) else f
-    vars = list(vars)
+    def _chop(M):
+        if chop_tol is None:
+            return sympy.simplify(M)
+        M = sympy.Matrix(M)
+        repl = {a: sympy.Float(0) for a in M.atoms(sympy.Float)
+                if abs(float(a)) < chop_tol}
+        return sympy.simplify(M.xreplace(repl))
 
-    # normalize ep → dict {xi: value}
+    f = sympy.Matrix(f) if not isinstance(f, sympy.MatrixBase) else f
+
+    # infer vars
+    if vars is None:
+        free_syms = f.free_symbols
+        if g is not None:
+            free_syms |= sympy.Matrix(g).free_symbols
+        if not free_syms:
+            raise ValueError("Could not infer state symbols from f and g.")
+        vars = sorted(list(free_syms), key=lambda s: s.name)
+    else:
+        vars = list(vars)
+
+    # ep -> dict
     if isinstance(ep, dict):
-        ep_map = {xi: sp.nsimplify(ep[xi]) for xi in vars}
+        ep_map = {xi: sympy.nsimplify(ep[xi]) for xi in vars}
     else:
         if len(ep) != len(vars):
             raise ValueError("ep length must match number of state variables.")
-        ep_map = {xi: sp.nsimplify(val) for xi, val in zip(vars, ep)}
+        ep_map = {xi: sympy.nsimplify(val) for xi, val in zip(vars, ep)}
 
-    # substitution x = z + ep (we reuse the same symbol names for z)
+    # substitute x = z + ep  (reuse xi as z_i)
     subs_x = {xi: xi + ep_map[xi] for xi in vars}
+    f_shifted = sympy.simplify(f.subs(subs_x))
 
-    f_shifted = sp.simplify(f.subs(subs_x))
-    
-    if g is None: 
+    # optional pruning / zeroing constant
+    if zero_const:
+        f_shifted = sympy.simplify(f_shifted - f_shifted.subs({v: 0 for v in vars}))
+    f_shifted = _chop(f_shifted)
+
+    if g is None:
         return f_shifted
-    else: 
-        g_shifted = None if g is None else sp.simplify(sp.Matrix(g).subs(subs_x))
+
+    g_mat = sympy.Matrix(g)
+    if g_mat.shape[0] != f.shape[0]:
+        raise ValueError("g must have the same number of rows as f.")
+    g_shifted = sympy.simplify(g_mat.subs(subs_x))
+    g_shifted = _chop(g_shifted)
+
+    if u_ep is None:
         return f_shifted, g_shifted
 
+    # build u_ep vector
+    m = int(g_shifted.shape[1])
+    if isinstance(u_ep, dict):
+        u_vars = [sympy.symbols('u')] if m == 1 else list(sympy.symbols(f'u1:{m+1}'))
+        u_vec = [sympy.nsimplify(u_ep[uj]) for uj in u_vars]
+    elif isinstance(u_ep, (float, int, sympy.Expr)) and m == 1:
+        u_vec = [sympy.nsimplify(u_ep)]
+    else:
+        u_list = list(u_ep)
+        if len(u_list) != m:
+            raise ValueError("u_ep length must match number of inputs.")
+        u_vec = [sympy.nsimplify(val) for val in u_list]
 
-def scale_system(f, vars, M):
+    f_absorbed = sympy.simplify(f_shifted + g_shifted @ sympy.Matrix(u_vec))
+    if zero_const:
+        f_absorbed = sympy.simplify(f_absorbed - f_absorbed.subs({v: 0 for v in vars}))
+    f_absorbed = _chop(f_absorbed)
+
+    return f_absorbed, g_shifted
+
+
+def scale_system(f, M=None, g=None, vars=None, simplify=True):
     """
-    Scale system \\dot{x} = f(x) on [-M,M]^n into [-1,1]^n, 
-    but keep the same variable names (x1, x2, ...).
+    Scale system ẋ = f(x) (+ g(x)u) with per-state scaling factors M = [M1, M2, ...].
+
+    Mapping: x_i = M_i * z_i  ⇒  ż = diag(1/M_i) * f(M_1 z_1, ..., M_n z_n)
+    and, if g given, g̃(z) = diag(1/M_i) * g(M_1 z_1, ..., M_n z_n).
 
     Args:
-        f (sympy.Matrix or list): vector field f(x)
-        vars (list[sympy.Symbol]): [x1, x2, ...]
-        M (float): scaling factor
+        f : sympy.Matrix or list of sympy.Expr
+        vars : optional list of sympy.Symbols (inferred from f,g if None)
+        M : list/tuple of numbers, len = n
+        g : optional sympy.Matrix (n×m)
+        simplify : bool, simplify result
 
     Returns:
-        f_scaled (sympy.Matrix) in the same variables
+        f_scaled  if g is None
+        (f_scaled, g_scaled)  otherwise
     """
-    f = sp.Matrix(f)
+    f = sympy.Matrix(f)
+    if g is not None:
+        g = sympy.Matrix(g)
 
-    # make dummy symbols to avoid clash: z1, z2, ...
-    z_vars = [sp.symbols(f'z{i+1}') for i in range(len(vars))]
+    # --- infer vars if not given ---
+    if vars is None:
+        free_syms = f.free_symbols
+        if g is not None:
+            free_syms |= g.free_symbols
+        if not free_syms:
+            raise ValueError("Cannot infer state symbols from f and g.")
+        vars = sorted(list(free_syms), key=lambda s: s.name)
+    else:
+        vars = list(vars)
 
-    # substitute x -> M*z
-    subs_x = {x: M*z for x, z in zip(vars, z_vars)}
-    f_scaled_tmp = (1.0/M) * f.subs(subs_x)
+    n = len(vars)
+    if M is None or len(M) != n:
+        raise ValueError("M must be a list of length equal to number of states.")
+    if g is not None and g.shape[0] != n:
+        raise ValueError("g must have same row count as f.")
 
-    # relabel z back to x
-    back_subs = {z: x for x, z in zip(vars, z_vars)}
-    f_scaled = sp.simplify(f_scaled_tmp.subs(back_subs))
+    # substitution x_i = M_i * z_i
+    z = [sympy.symbols(f"z{i+1}") for i in range(n)]
+    subs_x = {xi: Mi * zi for xi, Mi, zi in zip(vars, M, z)}
 
-    return f_scaled
+    # compute scaled f and g
+    Sx_inv = sympy.diag(*[1.0/Mi for Mi in M])
+    f_scaled_tmp = Sx_inv * f.subs(subs_x)
+    f_scaled = f_scaled_tmp.subs({zi: xi for xi, zi in zip(vars, z)})
+
+    g_scaled = None
+    if g is not None:
+        g_scaled_tmp = Sx_inv * g.subs(subs_x)
+        g_scaled = g_scaled_tmp.subs({zi: xi for xi, zi in zip(vars, z)})
+
+    if simplify:
+        f_scaled = sympy.simplify(f_scaled)
+        if g_scaled is not None:
+            g_scaled = sympy.simplify(g_scaled)
+
+    return f_scaled if g is None else (f_scaled, g_scaled)
 
 
-# def shift_system_to_origin(
-#     f, symbolic_vars, ep, *, g=None, domain=None
-# ):
-#     """
-#     Create z-coordinates with z = x - ep and return dynamics evaluated at x = z + ep.
+def find_ep_control_affine(
+    f, g, x_vars=None,
+    domain_x=None,
+    domain_u=None,
+    x_ep=None,
+    u_ep=None,
+    num_attempts=40,
+    tol=1e-8,
+):
+    """
+    Find one equilibrium for ẋ = f(x) + g(x) u.
 
-#     Args:
-#         f (sympy.Matrix or list): vector field f(x)
-#         symbolic_vars (list[sympy.Symbol]): [x1, x2, ...]
-#         ep (dict or sequence): equilibrium point; preferably {x_i: val_i}
-#         g (sympy.Matrix or list or None): input matrix g(x) (optional)
-#         domain (list[[lo, hi]] or None): state bounds (optional)
+    Returns:
+        (x_ep, u_ep): both dicts keyed by symbols.
+                      {} , {} if none found.
+    """
+    f = sympy.Matrix(f)
+    G = sympy.Matrix(g)
 
-#     Returns:
-#         f_shifted (sympy.Matrix)
-#         g_shifted (sympy.Matrix or None)
-#         domain_shifted (list[[lo, hi]] or None)
-#     """
-#     # normalise ep to a dict {x_i: val_i}
-#     if isinstance(ep, dict):
-#         ep_map = {v: sympy.nsimplify(ep[v]) for v in symbolic_vars}
-#     else:
-#         if len(ep) != len(symbolic_vars):
-#             raise ValueError("ep length must match number of state variables.")
-#         ep_map = {v: sympy.nsimplify(val) for v, val in zip(symbolic_vars, ep)}
+    # --- infer state symbols if not given ---
+    if x_vars is None:
+        free_syms = f.free_symbols
+        if g is not None:
+            free_syms |= sympy.Matrix(g).free_symbols
+        if not free_syms:
+            raise ValueError("Could not infer state symbols from f and g.")
+        x_vars = sorted(list(free_syms), key=lambda s: s.name)
+    else:
+        x_vars = list(x_vars)
 
-#     subs_x = {v: v + ep_map[v] for v in symbolic_vars}
+    n = f.shape[0]
+    if G.shape[0] != n:
+        raise ValueError("g must have same row count as f.")
+    m = int(G.shape[1])
 
-#     # shift f
-#     f = sympy.Matrix(f)
-#     f_shifted = sympy.simplify(f.subs(subs_x))
+    # infer u symbols from g's width
+    u_vars = [sympy.symbols('u')] if m == 1 else list(sympy.symbols(f'u1:{m+1}'))
 
-#     # shift g if provided
-#     g_shifted = None
-#     if g is not None:
-#         g_shifted = sympy.simplify(sympy.Matrix(g).subs(subs_x))
+    # defaults
+    if domain_x is None:
+        domain_x = [[-10.0, 10.0] for _ in x_vars]
+    if domain_u is None:
+        domain_u = [[-10.0, 10.0] for _ in range(m)]
 
-#     # shift domain if provided: z = x - ep → bounds shift by (-ep)
-#     domain_shifted = None
-#     if domain is not None:
-#         ep_vals = [float(sympy.N(ep_map[v])) for v in symbolic_vars]
-#         if len(domain) != len(ep_vals):
-#             raise ValueError("domain length must match number of state variables.")
-#         domain_shifted = [
-#             [float(lo - e), float(hi - e)]
-#             for (lo, hi), e in zip(domain, ep_vals)
-#         ]
+    def in_box(vals, box):
+        return all(lo <= v <= hi for v, (lo, hi) in zip(vals, box))
 
-#     return f_shifted, g_shifted, domain_shifted
+    f_num = sympy.lambdify(x_vars, f, modules="numpy")
+    G_num = sympy.lambdify(x_vars, G, modules="numpy")
 
+    # ---- Mode A: fix x_ep -> solve u_ep (LSQ + clamp)
+    if x_ep is not None:
+        xv = [float(x_ep[x]) for x in x_vars] if isinstance(x_ep, dict) else list(map(float, x_ep))
+        fx = numpy.atleast_1d(numpy.squeeze(f_num(*xv))).astype(float)    # (n,)
+        Gx = numpy.array(G_num(*xv), dtype=float).reshape(n, m)           # (n,m)
+        u_star, *_ = numpy.linalg.lstsq(Gx, -fx, rcond=None)
+        lo = numpy.array([b[0] for b in domain_u], dtype=float)
+        hi = numpy.array([b[1] for b in domain_u], dtype=float)
+        u_star = numpy.minimum(numpy.maximum(u_star, lo), hi)
+        res = fx + Gx @ u_star
+        if numpy.linalg.norm(res) <= 1e-6 and in_box(xv, domain_x):
+            return (
+                {x: float(v) for x, v in zip(x_vars, xv)},
+                {u: float(v) for u, v in zip(u_vars, u_star)},
+            )
+        return {}, {}
+
+    # ---- Mode B: fix u_ep -> solve x_ep
+    if u_ep is not None:
+        if isinstance(u_ep, dict):
+            u_vec = [float(u_ep[u]) for u in u_vars]
+        elif isinstance(u_ep, (float, int)) and m == 1:
+            u_vec = [float(u_ep)]
+        else:
+            u_vec = list(map(float, u_ep))
+            if len(u_vec) != m:
+                raise ValueError("u_ep length mismatch.")
+        u_const = sympy.Matrix(u_vec)
+
+        F = sympy.simplify(f + G @ u_const)
+        F_num = sympy.lambdify(x_vars, F, modules="numpy")
+
+        def residual_x(x):
+            return numpy.squeeze(F_num(*x))
+
+        for _ in range(num_attempts):
+            x0 = numpy.array([numpy.random.uniform(lo, hi) for (lo, hi) in domain_x], dtype=float)
+            sol = scipy.optimize.root(residual_x, x0)
+            if sol.success:
+                xv = sol.x.astype(float)
+                if in_box(xv, domain_x):
+                    fx = numpy.atleast_1d(numpy.squeeze(f_num(*xv))).astype(float)
+                    Gx = numpy.array(G_num(*xv), dtype=float).reshape(n, m)
+                    if numpy.linalg.norm(fx + Gx @ numpy.array(u_vec)) <= 1e-6:
+                        return (
+                            {x: float(v) for x, v in zip(x_vars, xv)},
+                            {u: float(v) for u, v in zip(u_vars, u_vec)},
+                        )
+        return {}, {}
+
+    # ---- Mode C: search using u(x) = -G(x)^+ f(x)
+    def residual_with_lsq_u(x):
+        fx = numpy.atleast_1d(numpy.squeeze(f_num(*x))).astype(float)
+        Gx = numpy.array(G_num(*x), dtype=float).reshape(n, m)
+        u_star, *_ = numpy.linalg.lstsq(Gx, -fx, rcond=None)
+        lo = numpy.array([b[0] for b in domain_u], dtype=float)
+        hi = numpy.array([b[1] for b in domain_u], dtype=float)
+        u_star = numpy.minimum(numpy.maximum(u_star, lo), hi)
+        return fx + Gx @ u_star
+
+    for _ in range(num_attempts):
+        x0 = numpy.array([numpy.random.uniform(lo, hi) for (lo, hi) in domain_x], dtype=float)
+        sol = scipy.optimize.root(lambda x: numpy.squeeze(residual_with_lsq_u(x)), x0)
+        if sol.success:
+            xv = sol.x.astype(float)
+            if in_box(xv, domain_x):
+                fx = numpy.atleast_1d(numpy.squeeze(f_num(*xv))).astype(float)
+                Gx = numpy.array(G_num(*xv), dtype=float).reshape(n, m)
+                u_star, *_ = numpy.linalg.lstsq(Gx, -fx, rcond=None)
+                lo = numpy.array([b[0] for b in domain_u], dtype=float)
+                hi = numpy.array([b[1] for b in domain_u], dtype=float)
+                u_star = numpy.minimum(numpy.maximum(u_star, lo), hi)
+                if in_box(u_star, domain_u) and numpy.linalg.norm(fx + Gx @ u_star) <= 1e-6:
+                    return (
+                        {x: float(v) for x, v in zip(x_vars, xv)},
+                        {u: float(v) for u, v in zip(u_vars, u_star)},
+                    )
+    return {}, {}
+
+
+def validate_ep(f, x_ep, g=None, u_ep=None, x_vars=None, tol=1e-9):
+    """
+    Validate an equilibrium for either an autonomous or control-affine system.
+
+    - Autonomous:  ẋ = f(x)
+    - Control-affine:  ẋ = f(x) + g(x)u
+
+    Args:
+        f: sympy.Matrix or list of sympy.Expr
+        x_vars: list/tuple of sympy Symbols [x1, x2, ...]
+        x_ep: dict {xi: val} or list/tuple of floats
+        g: optional sympy.Matrix (n×m)
+        u_ep: optional scalar, list, or dict
+        tol: residual tolerance
+
+    Returns:
+        (ok, residual_norm)
+    """
+    f = sympy.Matrix(f)
+
+    # --- infer state symbols if not given ---
+    if x_vars is None:
+        free_syms = f.free_symbols
+        if g is not None:
+            free_syms |= sympy.Matrix(g).free_symbols
+        if not free_syms:
+            raise ValueError("Could not infer state symbols from f and g.")
+        x_vars = sorted(list(free_syms), key=lambda s: s.name)
+    else:
+        x_vars = list(x_vars)
+
+    # normalize x
+    if isinstance(x_ep, dict):
+        x_vals = [float(x_ep[v]) for v in x_vars]
+    else:
+        x_vals = list(map(float, x_ep))
+
+    # build base f(x)
+    if g is None or u_ep is None:
+        F = f
+    else:
+        g = sympy.Matrix(g)
+        m = int(g.shape[1])
+
+        # normalize u
+        if isinstance(u_ep, dict):
+            u_vals = list(u_ep.values())
+        elif isinstance(u_ep, (int, float)):
+            u_vals = [float(u_ep)]
+        else:
+            u_vals = list(map(float, u_ep))
+
+        F = f + g @ sympy.Matrix(u_vals)
+
+    F_num = sympy.lambdify(x_vars, F, modules="numpy")
+    res = numpy.atleast_1d(numpy.squeeze(F_num(*x_vals))).astype(float)
+    nrm = float(numpy.linalg.norm(res))
+    print(f"EP valid (residual<={tol}):", nrm <= tol, "| ||res|| =", nrm)
+    return (nrm <= tol, nrm)
+
+
+def build_normalized_dynamics(system):
+    """
+    Return f_normalized(x) = f(x) / (1 + ||f(x)||^2) as NumPy and Torch callables.
+
+    Returns:
+        f_numpy(*x) -> np.ndarray (n,)
+        f_torch(X[N,n]) -> torch.Tensor [N,n]
+    """
+    symbols = tuple(system.symbolic_vars)
+    f_syms = list(system.symbolic_f)
+
+    # base dynamics
+    f_base_numpy = sympy.lambdify(symbols, sympy.Matrix(f_syms), modules='numpy')
+    f_base_torch_funcs = [sympy.lambdify(symbols, fi, modules=[torch]) for fi in f_syms]
+
+    # NumPy wrapper (scalar inputs)
+    def f_numpy(*args):
+        import numpy as np
+        F = np.array(f_base_numpy(*args), dtype=float).reshape(-1)
+        denom = 1.0 + float(np.dot(F, F))
+        return F / denom
+
+    # Torch wrapper (batched inputs X[N, n])
+    def f_torch(X):
+        cols = []
+        args = [X[:, i] for i in range(X.shape[1])]
+        for fn in f_base_torch_funcs:
+            v = fn(*args)
+            if not torch.is_tensor(v):
+                v = torch.as_tensor(v, dtype=X.dtype, device=X.device)
+            if v.ndim == 0:
+                v = v.expand(X.shape[0])
+            cols.append(v)
+        F = torch.stack(cols, dim=1)                 # [N, n]
+        denom = 1.0 + (F * F).sum(dim=1)             # [N]
+        return F / denom.unsqueeze(1)                # [N, n]
+
+    return f_numpy, f_torch
+    
 
 def is_controllable(A, B):
     n = A.shape[0]
@@ -992,44 +1093,6 @@ def get_controller_from_ELM_dreal(weights, bias, beta, R_inv_sym, g_matrix,
     return u_matrix_sympy
 
 
-# def make_patched_clbf_numpy(V_numpy, H_numpy, eps, scale):
-#     assert 0.0 < eps < 1.0
-#     inv_eps2 = 1.0 / (eps * eps)
-
-#     def _stack_inputs(*args):
-#         # Accept (N,d) or (x1, x2, ..., xd)
-#         if len(args) == 1:
-#             return numpy.atleast_2d(args[0])
-#         return numpy.column_stack([numpy.asarray(a).ravel() for a in args])
-
-#     def _call_vec(func, X):
-#         """Call func on X (N,d) even if func expects separate coords."""
-#         try:
-#             y = func(X)  # funcs that already accept (N,d)
-#         except TypeError:
-#             # funcs like sympy.lambdify expecting (x1, x2, ...)
-#             cols = [X[:, i] for i in range(X.shape[1])]
-#             y = func(*cols)
-#         return numpy.asarray(y, dtype=float).reshape(-1)
-
-#     def bump_of_H(H):
-#         b = numpy.zeros_like(H)
-#         mid = (H > 1.0 - eps) & (H < 1.0)
-#         t = (eps * eps) - (H - 1.0) ** 2
-#         b[mid] = numpy.exp(-1.0 / t[mid] + inv_eps2)
-#         b[H >= 1.0] = 1.0
-#         return b
-
-#     def W_numpy(*args):
-#         X = _stack_inputs(*args)         # (N,d)
-#         H = _call_vec(H_numpy, X)        # (N,)
-#         V2 = scale * _call_vec(V_numpy, X)
-#         b = bump_of_H(H)
-#         return (1.0 - b) * V2 + b * H    # (N,)
-
-#     return W_numpy
-
-
 def make_patched_clbf_numpy(V_numpy, H_numpy, eps, scale, grad_V_numpy=None, grad_H_numpy=None):
     """
     Build patched CLBF W = (1-b)*scale*V + b*H with C^1 bump b(H).
@@ -1120,27 +1183,6 @@ def make_patched_clbf_numpy(V_numpy, H_numpy, eps, scale, grad_V_numpy=None, gra
 
     return W_numpy, grad_W_numpy
     
-
-# def make_patched_clbf_torch(V_torch, H_torch, eps, scale):
-#     assert 0.0 < eps < 1.0
-#     inv_eps2 = 1.0 / (eps * eps)
-
-#     def bump_of_H(H):
-#         b = torch.zeros_like(H)
-#         mid = (H > 1.0 - eps) & (H < 1.0)
-#         t = (eps * eps) - (H[mid] - 1.0) ** 2
-#         b[mid] = torch.exp(-1.0 / t + inv_eps2)
-#         b = torch.where(H >= 1.0, torch.ones_like(b), b)
-#         return b
-
-#     def W_torch(X):
-#         H = H_torch(*(X.unbind(-1)))           # scalar per sample
-#         V2 = scale * V_torch(X)
-#         b = bump_of_H(H)
-#         return (1.0 - b) * V2 + b * H
-
-#     return W_torch
-
 
 def get_controller_from_Net_dreal(net, R_inv_sym, g_matrix, symbolic_vars):
     # calculate improved controller from V, f, g for control-affine system
@@ -1337,83 +1379,573 @@ def u_func_numpy_from_sontag_numpy(system, W_numpy, h_fd=1e-6, eps_div=1e-12):
     return u_func
 
 
-# def u_func_numpy_from_sontag_numpy(system, W_numpy, h_fd=1e-6, eps_div=1e-12):
-#     """
-#     Sontag CLF controller using a *NumPy* CLF callable W_numpy.
-#     Works with system.symbolic_f (d×1) and system.symbolic_g (d×m).
+def u_func_numpy_from_lin_sontag_numpy(
+    system,
+    W_numpy,
+    grad_W_numpy=None,     # optional analytic ∇V; if None, FD is used
+    h_fd=1e-6,
+    eps_div=1e-12,
+):
+    """
+    Lin–Sontag bounded CLF controller (multi-input) for an ℓ2 ball constraint: ||u||_2 <= B.
+    Vectorized over N states. Returns u_func(*args)->(N,m) that accepts (N,d) or (x1,...,xd).
 
-#     Returns: u_func(x) that accepts (N,d) or (x1,x2,...,xd) and returns (N,m)
-#     """
+    Assumes:
+      - system.f_numpy_vectorized : (N,d) -> (N,d)
+      - system.g_numpy_vectorized : (N,d) -> (N,d,m)
+      - W_numpy(x): CLF V, accepts (N,d) or (x1,...,xd)
+      - If grad_W_numpy is provided, it must return (N,d) or accept (x1,...,xd) and return d arrays.
 
-#     # ---- helpers ----
-#     def _stack_inputs(*args):
-#         if len(args) == 1:
-#             return numpy.atleast_2d(args[0]).astype(float)
-#         return numpy.column_stack([numpy.asarray(a, float).ravel() for a in args])
+    Controller form (multi-input Lin–Sontag “bounded”):
+      Let a = L_f V, b ∈ R^m with b_j = L_{g_j} V, s = ||b||^2, S = B^2 * s.
+      u = α(a,s) * b,  where  α(a,s) = [-a + sqrt(a^2 + S^2)] / [ (1 + sqrt(1+S)) * s ].
+      (If s=0, return u=0). Final u is projected to ||u||<=u_norm_bound for numerical safety.
+    """
+    def inradius_from_box(u_domain):
+        """
+        Largest Euclidean-ball radius B centered at 0 that fits inside the box:
+          U = ∏_i [lo_i, hi_i], with lo_i <= 0 <= hi_i.
+        Returns B = min_i min(hi_i, -lo_i).
+        """
+        bounds = numpy.asarray(u_domain, float)
+        if bounds.ndim != 2 or bounds.shape[1] != 2:
+            raise ValueError("u_domain must be shape (m,2).")
+        lo, hi = bounds[:, 0], bounds[:, 1]
+        if not (numpy.all(lo <= 0.0) and numpy.all(hi >= 0.0)):
+            raise ValueError("Require lo_i <= 0 <= hi_i for all i (ball centered at 0).")
+        return float(numpy.min(numpy.minimum(hi, -lo)))
 
-#     def _call_vec(func, X):
-#         try:
-#             y = func(X)
-#         except TypeError:
-#             cols = [X[:, i] for i in range(X.shape[1])]
-#             y = func(*cols)
-#         return numpy.asarray(y, float).reshape(-1)
+    f_vec = system.f_numpy_vectorized
+    g_vec = system.g_numpy_vectorized
 
-#     # ---- lambdify f, g to NumPy ----
-#     x_syms = list(system.symbolic_vars)  # (x1,...,xd)
-#     f_syms = list(system.symbolic_f)     # length d
-#     g_syms = numpy.asarray(system.symbolic_g, dtype=object)  # (d×m)
+    # Determine u_norm_bound
+    u_norm_bound = system.u_norm_bound
+    if u_norm_bound is None:
+        if not hasattr(system, "u_domain") or system.u_domain is None:
+            raise ValueError("Provide u_norm_bound or set system.u_domain to a box containing 0.")
+        u_norm_bound = inradius_from_box(system.u_domain)
+    if not (numpy.isfinite(u_norm_bound) and u_norm_bound > 0.0):
+        raise ValueError("Bound on ||u|| must be positive and finite.")
 
-#     f_np_cols = [sympy.lambdify(x_syms, f_syms[i], modules=["numpy"]) for i in range(len(x_syms))]
-#     m = g_syms.shape[1] if g_syms.ndim == 2 else 1
-#     g_np_cols = [[sympy.lambdify(x_syms, g_syms[i, j], modules=["numpy"]) for j in range(m)]
-#                  for i in range(len(x_syms))]
+    # --- helpers ---
+    def _stack_inputs(*args):
+        if len(args) == 1:
+            return numpy.atleast_2d(numpy.asarray(args[0], float))  # (N,d)
+        return numpy.column_stack([numpy.asarray(a, float).ravel() for a in args])
 
-#     def f_numpy(X):
-#         # (N,d)
-#         cols = [f_np_cols[i](*[X[:, k] for k in range(X.shape[1])]) for i in range(X.shape[1])]
-#         return numpy.stack(cols, axis=1).astype(float)  # (N,d)
+    def _call_vec(func, X):
+        try:
+            y = func(X)  # expects (N,d)
+        except TypeError:
+            y = func(*[X[:, i] for i in range(X.shape[1])])  # (x1,...,xd)
+        return numpy.asarray(y, float)
 
-#     def g_numpy(X):
-#         # (N,d,m)
-#         out = numpy.empty((X.shape[0], X.shape[1], m), dtype=float)
-#         xcols = [X[:, k] for k in range(X.shape[1])]
-#         for i in range(X.shape[1]):
-#             for j in range(m):
-#                 out[:, i, j] = g_np_cols[i][j](*xcols)
-#         return out
+    def _grad_fd(X):
+        # Vectorized central-difference with per-sample step per-dimension
+        X = numpy.atleast_2d(numpy.asarray(X, float))
+        N, d = X.shape
+        G = numpy.empty((N, d), float)
+        E = numpy.zeros_like(X)
+        for i in range(d):
+            step = h_fd * numpy.maximum(1.0, numpy.abs(X[:, i]))
+            E[:, i] = step
+            Wp = _call_vec(W_numpy, X + E).reshape(-1)
+            Wm = _call_vec(W_numpy, X - E).reshape(-1)
+            G[:, i] = (Wp - Wm) / (2.0 * step)
+            E[:, i] = 0.0
+        return G
 
-#     # ---- gradient of W via central finite differences (vectorized over N, loop over d) ----
-#     def grad_W_numpy(X):
-#         N, d = X.shape
-#         G = numpy.empty((N, d), dtype=float)
-#         for i in range(d):
-#             E = numpy.zeros_like(X)
-#             E[:, i] = h_fd
-#             Wp = _call_vec(W_numpy, X + E)
-#             Wm = _call_vec(W_numpy, X - E)
-#             G[:, i] = (Wp - Wm) / (2.0 * h_fd)
-#         return G  # (N,d)
+    def _grad_eval(X):
+        if grad_W_numpy is None:
+            return _grad_fd(X)
+        # Try (N,d)
+        try:
+            G = grad_W_numpy(X)
+            G = numpy.asarray(G, float)
+            if G.shape == X.shape:
+                return G
+        except TypeError:
+            pass
+        # Try per-coordinate outputs
+        parts = grad_W_numpy(*[X[:, i] for i in range(X.shape[1])])
+        if isinstance(parts, (list, tuple)) and len(parts) == X.shape[1]:
+            cols = [numpy.asarray(pi, float).reshape(-1) for pi in parts]
+            return numpy.column_stack(cols)
+        # Fallback to FD
+        return _grad_fd(X)
 
-#     # ---- final controller ----
-#     def u_func(*args):
-#         X = _stack_inputs(*args)              # (N,d)
-#         gradW = grad_W_numpy(X)               # (N,d)
-#         f_val = f_numpy(X)                    # (N,d)
-#         g_val = g_numpy(X)                    # (N,d,m)
+    # --- controller ---
+    def u_func(*args):
+        X = _stack_inputs(*args)                   # (N,d)
+        N, d = X.shape
 
-#         a = numpy.einsum("nd,nd->n", gradW, f_val)           # (N,)
-#         b = numpy.einsum("nd,ndm->nm", gradW, g_val)         # (N,m)
-#         b_norm_sq = numpy.einsum("nm,nm->n", b, b)           # (N,)
-#         denom = b_norm_sq + eps_div                        # (N,)
+        gradV = _grad_eval(X)                      # (N,d)
 
-#         # Sontag's formula (scalar term times b-vector)
-#         scalar = - (a + numpy.sqrt(a*a + b_norm_sq*b_norm_sq)) / denom   # (N,)
-#         u = (scalar[:, None] * b)                                     # (N,m)
-#         return u
+        f_val = _call_vec(f_vec, X)
+        if f_val.ndim == 1:
+            f_val = f_val.reshape(1, -1)
+        f_val = f_val.reshape(N, d)               # (N,d)
 
-#     u_func.is_numpy_func = True
-#     return u_func
+        g_val = _call_vec(g_vec, X)               # (N,d,m) or (d,m)
+        if g_val.ndim == 2:
+            g_val = g_val[numpy.newaxis, ...]
+        if g_val.shape[0] != N:
+            g_val = numpy.broadcast_to(g_val, (N,) + g_val.shape[1:])
+        _, _, m = g_val.shape
+
+        # Lie derivatives
+        a = numpy.einsum("nd,nd->n", gradV, f_val)               # (N,)
+        b = numpy.einsum("nd,ndm->nm", gradV, g_val)             # (N,m)
+
+        # s = ||b||^2, S = u_norm_bound^2 * s
+        s = numpy.einsum("nm,nm->n", b, b)                       # (N,)
+        S = (u_norm_bound * u_norm_bound) * s                                       # (N,)
+
+        # α(a,s) = [-a + sqrt(a^2 + S^2)] / [ (1 + sqrt(1+S)) * s ]
+        # guard s≈0
+        root_term = numpy.sqrt(a * a + S * S)                    # (N,)
+        num = -(a + root_term)                                # (N,)
+        den = (1.0 + numpy.sqrt(1.0 + S)) * (s + eps_div)        # (N,)
+        alpha = num / den                                     # (N,)
+
+        u = alpha[:, None] * b                                # (N,m)
+
+        # numerical safety: project onto ||u||_2 <= u_norm_bound
+        norms = numpy.linalg.norm(u, axis=1)                     # (N,)
+        mask = norms > u_norm_bound
+        if numpy.any(mask):
+            u[mask] *= (u_norm_bound / (norms[mask] + eps_div))[:, None]
+        return u
+
+    u_func.is_numpy_func = True
+    return u_func
+
+
+def u_func_numpy_from_leyva_numpy(
+    system,
+    W_numpy,
+    grad_W_numpy=None,   # optional ∇V(x): (N,d)->(N,d) or returns d arrays
+    epsilon=0.1,
+    h_fd=1e-6,
+    eps_div=1e-12,
+):
+    """
+    Leyva–Solís-Daun–Suárez (2013) CLF stabilizer for hyperrectangle (box) input constraints.
+    Implements u_ε(x) = ρ_ε(x) ⊙ ω(x), where ω is the vertex control and ρ_ε is the per-input rescaling.
+
+    Assumes:
+      - system.u_domain = [(u1_lo, u1_hi), ..., (um_lo, um_hi)], each straddling 0
+      - system.f_numpy_vectorized: (N,d)->(N,d)
+      - system.g_numpy_vectorized: (N,d)->(N,d,m)
+      - W_numpy accepts (N,d) or (x1,...,xd)
+    """
+    if not hasattr(system, "u_domain") or system.u_domain is None:
+        raise ValueError("Expected system.u_domain as list of (lo, hi) per input.")
+    bounds = numpy.asarray(system.u_domain, float)
+    if bounds.ndim != 2 or bounds.shape[1] != 2:
+        raise ValueError("system.u_domain must be shape (m,2).")
+
+    lo, hi = bounds[:, 0], bounds[:, 1]
+    if not (numpy.all(numpy.isfinite(lo)) and numpy.all(numpy.isfinite(hi))):
+        raise ValueError("All bounds must be finite.")
+    if not (numpy.all(lo <= 0.0) and numpy.all(hi >= 0.0)):
+        raise ValueError("Require each bound interval to contain 0.")
+    # r^+ and r^- (per Leyva): lengths to the positive/negative faces
+    r_plus  = hi.copy()
+    r_minus = -lo.copy()  # positive numbers
+
+    f_vec = system.f_numpy_vectorized
+    g_vec = system.g_numpy_vectorized
+
+    # ------------- helpers -------------
+    def _stack_inputs(*args):
+        if len(args) == 1:
+            X = numpy.asarray(args[0], float)
+            return numpy.atleast_2d(X)
+        return numpy.column_stack([numpy.asarray(a, float).ravel() for a in args])
+
+    def _call_vec(func, X):
+        try:
+            y = func(X)  # expects (N,d)
+        except TypeError:
+            y = func(*[X[:, i] for i in range(X.shape[1])])  # accepts (x1,...,xd)
+        return numpy.asarray(y, float)
+
+    def _grad_fd(X):
+        X = numpy.atleast_2d(numpy.asarray(X, float))
+        N, d = X.shape
+        G = numpy.empty((N, d), float)
+        E = numpy.zeros_like(X)
+        for i in range(d):
+            step = h_fd * numpy.maximum(1.0, numpy.abs(X[:, i]))
+            E[:, i] = step
+            Wp = _call_vec(W_numpy, X + E).reshape(-1)
+            Wm = _call_vec(W_numpy, X - E).reshape(-1)
+            G[:, i] = (Wp - Wm) / (2.0 * step)
+            E[:, i] = 0.0
+        return G
+
+    def _gradV(X):
+        if grad_W_numpy is None:
+            return _grad_fd(X)
+        X = numpy.atleast_2d(numpy.asarray(X, float))
+        try:
+            G = grad_W_numpy(X)
+            G = numpy.asarray(G, float)
+            if G.ndim == 1:
+                G = G.reshape(1, -1)
+            if G.shape == X.shape:
+                return G
+        except TypeError:
+            pass
+        parts = grad_W_numpy(*[X[:, i] for i in range(X.shape[1])])
+        if isinstance(parts, (list, tuple)) and len(parts) == X.shape[1]:
+            cols = [numpy.asarray(pi, float).reshape(-1) for pi in parts]
+            return numpy.column_stack(cols)
+        return _grad_fd(X)
+
+    # ------------- controller -------------
+    def u_func(*args):
+        X = _stack_inputs(*args)                      # (N,d)
+        N, d = X.shape
+
+        gradV = _gradV(X)                             # (N,d)
+
+        f_val = _call_vec(f_vec, X)
+        if f_val.ndim == 1:
+            f_val = f_val.reshape(1, -1)
+        f_val = f_val.reshape(N, d)                   # (N,d)
+
+        g_val = _call_vec(g_vec, X)                   # (N,d,m) or (d,m)
+        if g_val.ndim == 2:
+            g_val = g_val[numpy.newaxis, ...]
+        if g_val.shape[0] != N:
+            g_val = numpy.broadcast_to(g_val, (N,) + g_val.shape[1:])
+        _, _, m = g_val.shape
+
+        if m != lo.size:
+            raise ValueError(f"Bounds (m={lo.size}) do not match system g (m={m}).")
+
+        # Lie derivatives per Leyva:
+        # a = L_f V
+        # b_j = - L_{g_j} V   (IMPORTANT: minus sign!)
+        a = numpy.einsum("nd,nd->n",  gradV, f_val)           # (N,)
+        b = -numpy.einsum("nd,ndm->nm", gradV, g_val)         # (N,m)
+
+        # r_j(b_j): choose r^+ if b_j ≥ 0, else r^-
+        sign_b = numpy.sign(b)
+        r_j = numpy.where(sign_b >= 0.0, r_plus, r_minus)     # (N,m)
+        abs_b = numpy.abs(b)                                   # (N,m)
+
+        # β(x) = Σ_j r_j |b_j|
+        beta = numpy.einsum("nm,nm->n", r_j, abs_b)           # (N,)
+        beta_safe = beta + eps_div
+
+        # Vertex control ω_j = r_j * sign(b_j) (bang-bang on each orthant)
+        omega = r_j * sign_b                                # (N,m)
+        omega[abs_b == 0.0] = 0.0
+
+        # λ(x) = 1 - (|a| + a)/(2 β), clipped to (0,1]
+        pos_a = 0.5 * (numpy.abs(a) + a)                      # max(a,0)
+        lam = 1.0 - (pos_a / (beta_safe))                  # = 1 - (|a|+a)/(2β)
+        lam = numpy.clip(lam, 1e-12, 1.0)
+
+        # ϕ_j = (|b_j| r_j) / β
+        phi = (abs_b * r_j) / beta_safe[:, None]           # (N,m)
+
+        # τ_j^ε = m * ln(λ)/λ  - ε * |b_j| r_j
+        lnlam_over_lam = numpy.log(lam) / lam                 # (N,)
+        tau = (m * lnlam_over_lam)[:, None] - epsilon * (abs_b * r_j)  # (N,m)
+
+        # ρ_j^ε = 1 - (1 - ( (|a|+a)/(2β) * ϕ_j )) * exp( τ_j^ε * ϕ_j )
+        coeff = (pos_a / beta_safe)[:, None]               # (N,1), equals (|a|+a)/(2β)
+        inner = 1.0 - coeff * phi
+        rho = 1.0 - inner * numpy.exp(tau * phi)              # (N,m)
+
+        # Enforce ρ_j = 0 when |b_j| r_j = 0 (i.e., on switching surfaces)
+        rho[(abs_b * r_j) <= 0.0] = 0.0
+
+        # Assemble u = ρ ⊙ ω, then (light) clip to box for numerical safety
+        u = rho * omega                                    # (N,m)
+        u = numpy.minimum(numpy.maximum(u, lo), hi)
+        return u
+
+    u_func.is_numpy_func = True
+    return u_func
+
+
+def u_func_numpy_from_leyva_positive_numpy(
+    system,
+    W_numpy,
+    grad_W_numpy=None,   # optional ∇V(x): (N,d)->(N,d) or returns d arrays
+    epsilon=0.1,
+    h_fd=1e-6,
+):
+    """
+    Positive-controls Leyva–Solís–Daun–Suárez CLF stabilizer.
+    Control set U = [0, r1+] × ... × [0, rm+]. Returns u(x) ∈ U.
+
+    Assumes:
+      - system.u_domain = [(0, r1_plus), ..., (0, rm_plus)]
+      - system.f_numpy_vectorized: (N,d)->(N,d)
+      - system.g_numpy_vectorized: (N,d)->(N,d,m)
+      - W_numpy accepts (N,d) or (x1,...,xd)
+    """
+    if not hasattr(system, "u_domain") or system.u_domain is None:
+        raise ValueError("Expected system.u_domain as list of (0, r_j^+) per input.")
+    bounds = numpy.asarray(system.u_domain, float)
+    if bounds.ndim != 2 or bounds.shape[1] != 2:
+        raise ValueError("system.u_domain must be shape (m,2).")
+    lo, hi = bounds[:, 0], bounds[:, 1]
+    if not (numpy.allclose(lo, 0.0) and numpy.all(hi > 0.0)):
+        raise ValueError("Positive-controls case requires [0, r_j^+] bounds.")
+
+    r_plus = hi.copy()                 # (m,)
+    f_vec = system.f_numpy_vectorized
+    g_vec = system.g_numpy_vectorized
+
+    # -------- helpers --------
+    def _stack_inputs(*args):
+        if len(args) == 1:
+            X = numpy.asarray(args[0], float)
+            return numpy.atleast_2d(X)
+        return numpy.column_stack([numpy.asarray(a, float).ravel() for a in args])
+
+    def _call_vec(func, X):
+        try:
+            y = func(X)  # expects (N,d)
+        except TypeError:
+            y = func(*[X[:, i] for i in range(X.shape[1])])  # accepts (x1,...,xd)
+        return numpy.asarray(y, float)
+
+    def _grad_fd(X):
+        X = numpy.atleast_2d(numpy.asarray(X, float))
+        N, d = X.shape
+        G = numpy.empty((N, d), float)
+        E = numpy.zeros_like(X)
+        for i in range(d):
+            step = h_fd * numpy.maximum(1.0, numpy.abs(X[:, i]))
+            E[:, i] = step
+            Wp = _call_vec(W_numpy, X + E).reshape(-1)
+            Wm = _call_vec(W_numpy, X - E).reshape(-1)
+            G[:, i] = (Wp - Wm) / (2.0 * step)
+            E[:, i] = 0.0
+        return G
+
+    def _gradV(X):
+        if grad_W_numpy is None:
+            return _grad_fd(X)
+        X = numpy.atleast_2d(numpy.asarray(X, float))
+        try:
+            G = numpy.asarray(grad_W_numpy(X), float)
+            if G.ndim == 1:
+                G = G.reshape(1, -1)
+            if G.shape == X.shape:
+                return G
+        except TypeError:
+            pass
+        parts = grad_W_numpy(*[X[:, i] for i in range(X.shape[1])])
+        if isinstance(parts, (list, tuple)) and len(parts) == X.shape[1]:
+            cols = [numpy.asarray(pi, float).reshape(-1) for pi in parts]
+            return numpy.column_stack(cols)
+        return _grad_fd(X)
+
+    # -------- controller (positive box) --------
+    def u_func(*args):
+        X = _stack_inputs(*args)                  # (N,d)
+        N, d = X.shape
+
+        gradV = _gradV(X)                         # (N,d)
+
+        f_val = _call_vec(f_vec, X)
+        if f_val.ndim == 1:
+            f_val = f_val.reshape(1, -1)
+        f_val = f_val.reshape(N, d)               # (N,d)
+
+        g_val = _call_vec(g_vec, X)               # (N,d,m) or (d,m)
+        if g_val.ndim == 2:
+            g_val = g_val[numpy.newaxis, ...]
+        if g_val.shape[0] != N:
+            g_val = numpy.broadcast_to(g_val, (N,) + g_val.shape[1:])
+        _, _, m = g_val.shape
+        if m != r_plus.size:
+            raise ValueError(f"Bounds (m={r_plus.size}) do not match system g (m={m}).")
+
+        # a = L_f V, b_j = - L_{g_j} V  (minus sign)
+        a = numpy.einsum("nd,nd->n",  gradV, f_val)         # (N,)
+        b = -numpy.einsum("nd,ndm->nm", gradV, g_val)       # (N,m)
+
+        # r_j(b_j): r^+ if b_j >= 0, else 0
+        sign_b = numpy.sign(b)
+        r_j = numpy.where(sign_b >= 0.0, r_plus[None, :], 0.0)  # (N,m)
+        abs_b = numpy.abs(b)
+
+        # β(x) = Σ_j r_j |b_j|
+        beta = numpy.einsum("nm,nm->n", r_j, abs_b)         # (N,)
+        beta_pos = beta > 0.0
+
+        # Early return on β=0 rows: u=0 (inside nonpositive orthant preimage)
+        if not numpy.any(beta_pos):
+            return numpy.zeros((N, m), dtype=float)
+
+        # ω_j = r_j * sign(b_j) -> r^+ if b_j>0, 0 if b_j<=0
+        omega = r_j * sign_b
+        omega[abs_b == 0.0] = 0.0
+
+        # λ = 1 - max(a,0)/β on beta>0, else 1
+        pos_a = 0.5 * (numpy.abs(a) + a)
+        lam = numpy.ones_like(beta)
+        lam[beta_pos] = 1.0 - (pos_a[beta_pos] / beta[beta_pos])
+        lam = numpy.clip(lam, 1e-12, 1.0)
+
+        # ϕ_j = (|b_j| r_j)/β on beta>0
+        phi = numpy.zeros_like(b)
+        phi[beta_pos, :] = (abs_b[beta_pos, :] * r_j[beta_pos, :]) / beta[beta_pos, None]
+
+        # τ^ε = m * ln(λ)/λ - ε * |b_j| r_j   (note: scalar lnλ/λ per row)
+        lnlam_over_lam = numpy.zeros_like(beta)
+        lnlam_over_lam[beta_pos] = numpy.log(lam[beta_pos]) / lam[beta_pos]
+        tau = (m * lnlam_over_lam)[:, None] - epsilon * (abs_b * r_j)
+
+        # ρ_j^ε = 1 - (1 - (max(a,0)/β)*ϕ_j) * exp( τ^ε * ϕ_j )
+        coeff = numpy.zeros((N, 1))
+        coeff[beta_pos, 0] = (pos_a[beta_pos] / beta[beta_pos])
+        inner = 1.0 - coeff * phi
+        rho = 1.0 - inner * numpy.exp(tau * phi)
+
+        # On switching surfaces set ρ_j=0 to avoid spurious values
+        rho[(abs_b * r_j) <= 0.0] = 0.0
+
+        # u = ρ ⊙ ω, clip to [0, r^+]
+        u = rho * omega
+        u = numpy.minimum(numpy.maximum(u, 0.0), r_plus[None, :])
+        return u
+
+    u_func.is_numpy_func = True
+    return u_func
+    
+
+def u_func_numpy_from_tanh_box_numpy(
+    system,
+    W_numpy,
+    grad_W_numpy=None,   # optional analytic ∇V(x): (N,d)->(N,d) or returns d arrays
+    eps=5.0,
+    h_fd=1e-6,
+    eps_div=1e-12,
+):
+    """
+    Smooth tanh CLF stabilizer for hyperrectangle input constraints (box).
+    Vectorized over N states. Feasible for any eps>0 and approaches the
+    bang–bang best-rate control as eps→∞.
+
+    Assumes:
+      - system.u_domain = [(u1_lo,u1_hi),...,(um_lo,um_hi)], each straddling 0
+      - system.f_numpy_vectorized : (N,d)->(N,d)
+      - system.g_numpy_vectorized : (N,d)->(N,d,m)
+      - W_numpy accepts (N,d) or (x1,...,xd)
+    """
+    if not hasattr(system, "u_domain") or system.u_domain is None:
+        raise ValueError("Expected system.u_domain as list of (lo, hi) per input.")
+    bounds = numpy.asarray(system.u_domain, float)
+    if bounds.ndim != 2 or bounds.shape[1] != 2:
+        raise ValueError("system.u_domain must be shape (m,2).")
+
+    lo, hi = bounds[:, 0], bounds[:, 1]
+    if not (numpy.all(numpy.isfinite(lo)) and numpy.all(numpy.isfinite(hi))):
+        raise ValueError("All bounds must be finite.")
+    if not (numpy.all(lo <= 0.0) and numpy.all(hi >= 0.0)):
+        raise ValueError("Require each bound interval to contain 0.")
+    r_plus  = hi.copy()   # positive
+    r_minus = -lo.copy()  # positive
+
+    f_vec = system.f_numpy_vectorized
+    g_vec = system.g_numpy_vectorized
+
+    # ---------- helpers ----------
+    def _stack_inputs(*args):
+        if len(args) == 1:
+            X = numpy.asarray(args[0], float)
+            return numpy.atleast_2d(X)
+        return numpy.column_stack([numpy.asarray(a, float).ravel() for a in args])
+
+    def _call_vec(func, X):
+        try:
+            y = func(X)  # expects (N,d)
+        except TypeError:
+            y = func(*[X[:, i] for i in range(X.shape[1])])  # accepts (x1,...,xd)
+        return numpy.asarray(y, float)
+
+    def _grad_fd(X):
+        X = numpy.atleast_2d(numpy.asarray(X, float))
+        N, d = X.shape
+        G = numpy.empty((N, d), float)
+        E = numpy.zeros_like(X)
+        for i in range(d):
+            step = h_fd * numpy.maximum(1.0, numpy.abs(X[:, i]))
+            E[:, i] = step
+            Wp = _call_vec(W_numpy, X + E).reshape(-1)
+            Wm = _call_vec(W_numpy, X - E).reshape(-1)
+            G[:, i] = (Wp - Wm) / (2.0 * step + eps_div)
+            E[:, i] = 0.0
+        return G
+
+    def _gradV(X):
+        if grad_W_numpy is None:
+            return _grad_fd(X)
+        X = numpy.atleast_2d(numpy.asarray(X, float))
+        try:
+            G = grad_W_numpy(X)
+            G = numpy.asarray(G, float)
+            if G.ndim == 1:
+                G = G.reshape(1, -1)
+            if G.shape == X.shape:
+                return G
+        except TypeError:
+            pass
+        parts = grad_W_numpy(*[X[:, i] for i in range(X.shape[1])])
+        if isinstance(parts, (list, tuple)) and len(parts) == X.shape[1]:
+            cols = [numpy.asarray(pi, float).reshape(-1) for pi in parts]
+            return numpy.column_stack(cols)
+        return _grad_fd(X)
+
+    # ---------- controller ----------
+    def u_func(*args):
+        X = _stack_inputs(*args)                 # (N,d)
+        N, d = X.shape
+
+        gradV = _gradV(X)                        # (N,d)
+
+        f_val = _call_vec(f_vec, X)
+        if f_val.ndim == 1:
+            f_val = f_val.reshape(1, -1)
+        f_val = f_val.reshape(N, d)              # (N,d)
+
+        g_val = _call_vec(g_vec, X)              # (N,d,m) or (d,m)
+        if g_val.ndim == 2:
+            g_val = g_val[numpy.newaxis, ...]
+        if g_val.shape[0] != N:
+            g_val = numpy.broadcast_to(g_val, (N,) + g_val.shape[1:])
+        _, _, m = g_val.shape
+        if m != lo.size:
+            raise ValueError(f"Bounds (m={lo.size}) do not match system g (m={m}).")
+
+        # Lie derivatives: a = L_f V, b_j = -L_{g_j} V
+        a = numpy.einsum("nd,nd->n",  gradV, f_val)           # (N,)
+        b = -numpy.einsum("nd,ndm->nm", gradV, g_val)         # (N,m)
+
+        # Choose per-axis radius to the active face based on sign(b_j)
+        sign_b = numpy.sign(b)
+        r_j = numpy.where(sign_b >= 0.0, r_plus, r_minus)     # (N,m)
+
+        # Smooth saturation toward the faces
+        u = r_j * numpy.tanh(eps * b)                         # (N,m)
+
+        # Numerical safety
+        u = numpy.minimum(numpy.maximum(u, lo), hi)
+        return u
+
+    u_func.is_numpy_func = True
+    return u_func
 
 
 def u_func_numpy_from_Zubov_HJB_torch(net, system, g_torch=None, mu=0.1):
@@ -1529,35 +2061,6 @@ def closed_loop_system_from_Zubov_HJB(net, system, mu=0.1):
     print("closed-loop system formed")
     
     return closed_loop_sys
-
-
-# def closed_loop_system_from_CLF_controller(net, system, clf_gain=1.0):
-#     # V and ∇V
-#     V = extract_sympy_Net(net)
-#     x = sympy.Matrix(system.symbolic_vars)
-#     gradV = sympy.Matrix([V]).jacobian(x).T  # (n×1)
-
-#     # u = -0.5 * clf_gain * R^{-1} g(x)^T ∇V  → (m×1)
-#     R_inv = sympy.Matrix(system.R).inv()
-#     g = sympy.Matrix(system.symbolic_g)       # (n×m)
-#     lyznet.tik()
-#     u_expr = -sympy.Rational(1, 2) * clf_gain * (R_inv * g.T * gradV)
-#     print("Symbolic expression of u computed!")
-#     lyznet.tok()
-
-#     lyznet.tik()
-#     # f_cl(x) = f(x) + g(x) u(x) (via helper to handle dreal-friendly mult)
-#     f_u = get_closed_loop_f_expr(system.symbolic_f, system.symbolic_g, u_expr, system.symbolic_vars)
-
-#     print("Symbolic expression of f_u computed!")
-#     lyznet.tok()
-
-#     lyznet.tik()
-#     sys_name = f"{system.name}_closed_loop_CLF_gain={clf_gain}"
-#     closed_loop_sys = lyznet.DynamicalSystem(f_u, system.domain, sys_name)
-#     lyznet.tok()
-
-#     return closed_loop_sys
 
 
 def closed_loop_system_from_CLF_controller_dreal(net, system, clf_gain=1.0):
@@ -1834,3 +2337,59 @@ def test_volume_sos(vdp_system, func, c2, data):
     print(f"The approximate volume ratio of verified ROA is {ratio:.2f}%")
 
     return ratio
+
+
+def compute_rho_r_from_h(system, h_sympy, tol=1e-4, number_of_jobs=32, accuracy=1e-6):
+    """
+    Compute:
+        h_min = min_{x in X} h(x)
+        rho = 2 * (1 - h_min)
+        r = (1 - h(0)) / 2
+    using dReal and lyznet.utils.bisection_lub.
+    """
+    # dReal setup
+    x_sy = list(system.symbolic_vars)
+    x = [dreal.Variable(f"x{i}") for i in range(1, len(x_sy) + 1)]
+    subs = dict(zip(x_sy, x))
+    h_dr = lyznet.utils.sympy_to_dreal(h_sympy, subs)
+    config = lyznet.utils.config_dReal(number_of_jobs=number_of_jobs, tol=tol)
+
+    # domain: ∧_i (lo_i ≤ x_i ≤ hi_i)
+    in_domain = dreal.logical_and(*[
+        dreal.logical_and(x[i] >= float(lo), x[i] <= float(hi))
+        for i, (lo, hi) in enumerate(system.domain)
+    ])
+
+    # SAT test: ∃x∈X s.t. h(x) ≤ t
+    def SAT_for_t(t):
+        cond = dreal.logical_and(in_domain, h_dr <= dreal.Expression(float(t)))
+        return dreal.CheckSatisfiability(cond, config)
+
+    # initial bracketing
+    h_func = sympy.lambdify(x_sy, h_sympy, "math")
+    x_mid = [(lo + hi) / 2 for (lo, hi) in system.domain]
+    try:
+        h_mid = float(h_func(*x_mid))
+    except Exception:
+        h_mid = 0.0
+
+    t_lo, t_hi = h_mid - 1.0, h_mid + 1.0
+    while SAT_for_t(t_hi) is None and t_hi < 1e3:
+        t_hi += 1.0
+    while SAT_for_t(t_lo) is not None and t_lo > -1e3:
+        t_lo -= 1.0
+
+    # bisection
+    h_min = lyznet.utils.bisection_lub(SAT_for_t, t_lo, t_hi, accuracy)
+    h_min = float(h_min) if h_min is not None else h_mid
+
+    # compute rho, r
+    try:
+        h0 = float(h_func(*([0.0] * len(x_sy))))
+    except Exception:
+        h0 = float(h_func(*x_mid))
+    rho = 2 * (1 - h_min)
+    r = (1 - h0) / 2
+
+    print(f"[INFO] h_min={h_min:.6f}, rho={rho:.6f}, r={r:.6f}")
+    return rho, r

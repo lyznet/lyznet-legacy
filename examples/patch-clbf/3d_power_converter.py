@@ -87,7 +87,7 @@ lyznet.plot_V(system,
               barrier=patched_clbf_numpy,
               title_surface="Patched CLBF",
               title_contour="Phase Portrait",
-              T=0.2, N=50,
+              T=0.2, N=50, method='LSODA', 
               data_paths=["3d_power.csv"],
               plot_barrier=True,
               # data_labels=["SOS CBF-CLF"]              

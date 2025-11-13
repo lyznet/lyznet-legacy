@@ -70,3 +70,4 @@ from .constraints import sample_levelset
 from .constraints import seek_softmax_gradient
 from .optimization import LP_global_clf_synthesis
 from .constraints import cegis_softmax_constraint
+from .constraints import build_constrained_dynamics

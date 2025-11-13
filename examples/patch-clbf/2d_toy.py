@@ -85,5 +85,5 @@ lyznet.plot_V(system,
               title_surface="Patched CLBF",
               title_contour="Verified Level Sets",
               plot_barrier=True,
-              T=35, N=50
+              T=35, N=50, method='LSODA'
               )

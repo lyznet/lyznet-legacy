@@ -105,15 +105,14 @@ class DynamicalSystem:
 class ControlAffineSystem(DynamicalSystem):
     def __init__(self, f, g, domain=None, name="", Q=None, R=None, 
                  u_func_numpy=None, 
-                 u_expr=None, u_domain=None,
+                 u_expr=None, u_domain=None, u_norm_bound=None,
                  x_ep=None, u_ep=None):
         super().__init__(f, domain, name, Q=Q)
         self.system_type = "ControlAffineSystem"
         self.u_domain = u_domain            
+        self.u_norm_bound = u_norm_bound
         self.g = g
         self.symbolic_g = sympy.Matrix(g) 
-        if u_domain is None:
-            u_domain = [[-1.0, 1.0]] * self.symbolic_g.shape[1]
         origin = {var: 0 for var in self.symbolic_vars}
         self.B = np.array(self.symbolic_g.subs(origin)).astype(np.float64)
 

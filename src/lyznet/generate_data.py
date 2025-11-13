@@ -17,21 +17,17 @@ import warnings
 def generate_data(system, n_samples=None, v_max=200, 
                   overwrite=False, n_nodes=32, plot=True, 
                   transform="tanh", omega=None, T=1, eps=1e-7,
-                  X_MAX=1e6, F_MAX=1e10):
+                  X_MAX=1e6, F_MAX=1e10, F_MIN=1e-7, 
+                  f_numpy=None, max_depth=950,
+                  method="RK45", atol=1e-09, rtol=1e-6, max_step=np.inf):
     domain = system.domain
     d = len(domain)  
 
-    X_MAX = X_MAX
-    eps = eps
-    T = T
+    # allow f_numpy to be modified
+    f_np = f_numpy if f_numpy is not None else system.f_numpy
 
     def augmented_dynamics(t, z):
-        # dz_ = list(system.f_numpy(*z[:-1]))
-        dz_ = np.hstack(system.f_numpy(*z[:-1]))
- 
-        # if np.linalg.norm(dz_) > F_MAX:
-        #     warnings.warn(f"|f(x)|_inf={np.max(np.abs(dz_)):.3e}" 
-        #                   f"> F_MAX={F_MAX:.1e} at x={z[:-1]}")
+        dz_ = np.hstack(f_np(*z[:-1]))
 
         if omega is not None: 
             z_tensor = torch.tensor([z[:-1]], dtype=torch.float32)  
@@ -42,8 +38,8 @@ def generate_data(system, n_samples=None, v_max=200,
         return np.append(dz_, dz)
 
     def get_train_output(x, z, depth=0):
-        # print("x: ", x)
-        f_norm = np.linalg.norm(np.asarray(system.f_numpy(*x), dtype=float).ravel())
+        f_norm = np.linalg.norm(np.asarray(f_np(*x), dtype=float).ravel())
+
         if np.linalg.norm(x) <= eps:
             if omega is not None:
                 # data generation for Lyapunov equation
@@ -56,15 +52,30 @@ def generate_data(system, n_samples=None, v_max=200,
             else:
                 y = np.tanh(20/v_max*z)  # tanh(20) is practically 1
                 z_T = z
-        elif (z > v_max or np.linalg.norm(x) > X_MAX or f_norm > F_MAX):
+        elif (z > v_max or np.linalg.norm(x) > X_MAX 
+              or f_norm > F_MAX 
+              # or f_norm < F_MIN
+              ):
             y = 1.0
-            z_T = v_max  # the largest recorded value for unstable initial cdts 
+            z_T = v_max  # the largest recorded value for v 
+
+        # exit when maximum recursion depth is about to be reached
+        elif depth >= int(max_depth):
+            print(f"[Warning] Maximum recursion depth likely reached: "
+                  f"|f(x)|={f_norm:.3e} |x|={np.linalg.norm(x):.3e} z={z:.3e}. "
+                  f"Increase T if needed.")
+            y = 1.0
+            z_T = z
+
         else:
             sol = solve_ivp(lambda t, z: augmented_dynamics(t, z), [0, T], 
-                            list(x) + [z], rtol=1e-6, atol=1e-9)    
+                            list(x) + [z], method=method, 
+                            rtol=rtol, atol=atol, max_step=max_step
+                            )    
             current_x = np.array([sol.y[i][-1] for i in range(len(x))])
             current_z = sol.y[len(x)][-1]
             y, z_T = get_train_output(current_x, current_z, depth=depth+1)
+        
         return [y, z_T]
 
     def generate_train_data(x):

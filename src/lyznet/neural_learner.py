@@ -304,7 +304,7 @@ def evaluate_dynamics(f, x):
 
 
 def Zubov_loss(x, net, system, mu=0.1, beta=1.0, c1=0.01, c2=1, 
-               transform="tanh", v_max=None):
+               transform="tanh", v_max=None, h=None, f_torch=None):
     # Learning Lyapunov function that characertizes maximal ROA
     x.requires_grad = True
     zero_tensor = torch.zeros_like(x[0]).unsqueeze(0).to(device)
@@ -313,8 +313,12 @@ def Zubov_loss(x, net, system, mu=0.1, beta=1.0, c1=0.01, c2=1,
     V = net(x).squeeze()
     V_grad = torch.autograd.grad(V.sum(), x, create_graph=True)[0]
 
-    f_values = evaluate_dynamics(system.f_torch, x)
-    f_tensor = torch.stack(f_values, dim=1)
+    # Compute dynamics
+    if f_torch is None: 
+        f_values = evaluate_dynamics(system.f_torch, x)
+        f_tensor = torch.stack(f_values, dim=1)
+    else: 
+        f_tensor = f_torch(x)
 
     V_dot = (V_grad * f_tensor).sum(dim=1)
     norm_sq = (x**2).sum(dim=1)
@@ -1383,7 +1387,8 @@ def loss_function_selector(loss_mode, net, x, system, data_tensor,
                            h_torch, boundary_points, c2_P, clf_cutoff, 
                            clf_gain, CLBF_torch):
     if loss_mode == 'Zubov':
-        loss = Zubov_loss(x, net, system, v_max=v_max, transform=transform)
+        loss = Zubov_loss(x, net, system, v_max=v_max, transform=transform,
+                          h=h_torch, f_torch=f_torch)
         if data_tensor is not None:
             data_loss = torch.mean(
                 (net(data_tensor[0]) - data_tensor[1])**2
@@ -1465,9 +1470,6 @@ def loss_function_selector(loss_mode, net, x, system, data_tensor,
     elif loss_mode == 'Homo_Lyapunov_Control': 
         loss = Homo_Lyapunov_Control_loss(x, net, u_net, system, f_torch, 
                                           g_torch)
-
-    elif loss_mode == 'Patched_CLBF': 
-        loss = Patched_CLBF_loss(x, net, CLBF_torch)
 
     elif loss_mode == 'Data':
         if data_tensor is not None:

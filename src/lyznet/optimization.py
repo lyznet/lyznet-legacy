@@ -305,146 +305,465 @@ def generate_random_samples(domain, num_samples=50, num_subspace_samples=1):
     return samples
 
 
-def get_QP_controller(system, W_numpy, grad_W_numpy, c=1.0, u_domain=None, eps=1e-12):
+# def get_QP_controller(system, W_numpy, grad_W_numpy, c=1.0, u_domain=None, eps=1e-12):
+#     """
+#     Box-constrained CLF-QP (no slack):  minimize 0.5||u||^2
+#     s.t.  a + b·u <= -c W(x),  with u ∈ [u_min, u_max] (box) if given.
+#       a = ∇W·f(x),  b = ∇W·g(x)  (shape m)
+
+#     Assumes:
+#       system.f_numpy_vectorized : (N,d)->(N,d)
+#       system.g_numpy_vectorized : (N,d)->(N,d,m)
+
+#     Returns u_func(*args) that accepts (N,d) or (x1,x2,...,xd) and returns (N,m).
+#     """
+#     import numpy as np
+
+#     f_numpy = system.f_numpy_vectorized
+#     g_numpy = system.g_numpy_vectorized
+
+#     if u_domain is not None:
+#         u_min = np.asarray([lo for lo, _ in u_domain], float)
+#         u_max = np.asarray([hi for _, hi in u_domain], float)
+#         assert u_min.shape == u_max.shape
+#     else:
+#         u_min = u_max = None  # interpreted as unbounded
+
+#     def _stack_inputs(*args):
+#         if len(args) == 1:
+#             return np.atleast_2d(np.asarray(args[0], float))  # (N,d)
+#         return np.column_stack([np.asarray(a, float).ravel() for a in args])
+
+#     def _call_vec(func, X):
+#         try:
+#             y = func(X)  # funcs that take (N,d)
+#         except TypeError:
+#             y = func(*[X[:, i] for i in range(X.shape[1])])  # funcs that take (x1,...)
+#         return np.asarray(y, float)
+
+#     def _proj_halfspace_box_min_norm(b, rhs, u_min, u_max):
+#         """
+#         Solve min 0.5||u||^2 s.t. b·u <= rhs, u ∈ [u_min,u_max] (elementwise).
+#         If box is None, returns classical projection onto half-space:
+#             u* = 0 if 0 satisfies; else u* = (rhs / ||b||^2) b.
+#         With box: KKT gives u_i(λ) = clip(-λ b_i, [u_min_i,u_max_i]).
+#         Find λ >= 0 s.t. s(λ)=b·u(λ)=rhs by 1D bisection. If infeasible (even all-saturated
+#         gives s(∞) > rhs), return u at large λ (most negative along b within box).
+#         """
+#         m = b.shape[0]
+
+#         # Unbounded case
+#         if u_min is None:
+#             if rhs >= 0.0:
+#                 return np.zeros(m)
+#             bn = np.dot(b, b) + eps
+#             return (rhs / bn) * b
+
+#         # If 0 already feasible, it's the min-norm solution.
+#         if rhs >= 0.0:
+#             return np.zeros(m)
+
+#         # Precompute saturation thresholds for each coord.
+#         # For b_i > 0: u_i(λ) = clip(-λ b_i, [u_min,u_max]) decreases with λ
+#         # For b_i < 0: same monotonicity holds for s(λ)=Σ b_i u_i(λ)
+#         def u_of_lambda(lmbda):
+#             u = -lmbda * b
+#             if u_min is not None:
+#                 u = np.minimum(np.maximum(u, u_min), u_max)
+#             return u
+
+#         # s(λ) is monotone nonincreasing. Need s(λ*) = rhs if possible.
+#         s0 = 0.0  # at λ=0
+#         if s0 <= rhs + 1e-14:
+#             return np.zeros(m)
+
+#         # Find an upper λ where all coords are saturated (or big enough)
+#         # Compute per-dim λ at which -λ b_i hits a bound, take a big multiple of max.
+#         lambdas_hit = []
+#         for i in range(m):
+#             bi = b[i]
+#             if abs(bi) < eps:
+#                 continue
+#             # Solve -λ bi = bound  →  λ = -bound/bi
+#             cand = []
+#             if np.isfinite(u_min[i]):
+#                 cand.append(-u_min[i] / bi)
+#             if np.isfinite(u_max[i]):
+#                 cand.append(-u_max[i] / bi)
+#             # Keep positive lambdas
+#             lambdas_hit += [c for c in cand if c > 0]
+#         lam_hi = (max(lambdas_hit) if lambdas_hit else 1.0) * 10.0 + 1.0
+
+#         # Ensure lam_hi large enough
+#         for _ in range(8):
+#             if np.dot(b, u_of_lambda(lam_hi)) <= rhs:
+#                 break
+#             lam_hi *= 2.0
+
+#         # If even at huge λ the constraint is still violated, return saturated.
+#         s_hi = np.dot(b, u_of_lambda(lam_hi))
+#         if s_hi > rhs + 1e-14:
+#             return u_of_lambda(lam_hi)
+
+#         # Bisection on λ for s(λ) = rhs
+#         lam_lo, lam_hi = 0.0, lam_hi
+#         for _ in range(60):
+#             lam_mid = 0.5 * (lam_lo + lam_hi)
+#             s_mid = np.dot(b, u_of_lambda(lam_mid))
+#             if s_mid <= rhs:
+#                 lam_hi = lam_mid
+#             else:
+#                 lam_lo = lam_mid
+#         return u_of_lambda(lam_hi)
+
+#     def u_func(*args):
+#         X = _stack_inputs(*args)                      # (N,d)
+#         N, d = X.shape
+
+#         W = _call_vec(W_numpy, X).reshape(-1)         # (N,)
+#         gradW = _call_vec(grad_W_numpy, X)            # (N,d)
+
+#         f_val = _call_vec(f_numpy, X).reshape(N, d)   # (N,d)
+#         g_val = _call_vec(g_numpy, X)                 # (N,d,m)
+#         if g_val.ndim == 2:
+#             g_val = g_val[np.newaxis, ...]
+#         if g_val.shape[0] != N:
+#             g_val = np.broadcast_to(g_val, (N,) + g_val.shape[1:])
+#         _, _, m = g_val.shape
+
+#         # Lie terms
+#         a = np.einsum("nd,nd->n", gradW, f_val)       # (N,)
+#         b = np.einsum("nd,ndm->nm", gradW, g_val)     # (N,m)
+#         rhs = -c * W - a                               # (N,)
+
+#         U = np.zeros((N, m), float)
+#         if u_min is None:
+#             for i in range(N):
+#                 U[i] = _proj_halfspace_box_min_norm(b[i], rhs[i], None, None)
+#         else:
+#             u_min_row = np.broadcast_to(u_min, (N, m))
+#             u_max_row = np.broadcast_to(u_max, (N, m))
+#             for i in range(N):
+#                 U[i] = _proj_halfspace_box_min_norm(b[i], rhs[i], u_min_row[i], u_max_row[i])
+#         return U
+
+#     u_func.is_numpy_func = True
+#     return u_func
+
+
+# def get_QP_controller(system, W_numpy, grad_W_numpy, c=1.0, eps=1e-12):
+#     """
+#     Box-constrained CLF-QP (no slack): minimize 0.5||u||^2
+#     s.t. a + b·u <= -c W(x), with u ∈ [u_min, u_max] (box) if given.
+
+#     a = ∇W·f(x),  b = ∇W·g(x) ∈ R^m
+#     Assumes:
+#       system.f_numpy_vectorized : (N,d)->(N,d)
+#       system.g_numpy_vectorized : (N,d)->(N,d,m)
+
+#     Returns u_func(*args) that accepts (N,d) or (x1,...,xd) and returns (N,m).
+#     """
+#     f_numpy = system.f_numpy_vectorized
+#     g_numpy = system.g_numpy_vectorized
+
+#     u_domain = system.u_domain 
+
+#     if u_domain is not None:
+#         u_min = np.asarray([lo for lo, _ in u_domain], dtype=float)
+#         u_max = np.asarray([hi for _, hi in u_domain], dtype=float)
+#         assert u_min.shape == u_max.shape
+#     else:
+#         u_min = u_max = None  # unbounded
+
+#     def _stack_inputs(*args):
+#         if len(args) == 1:
+#             return np.atleast_2d(np.asarray(args[0], dtype=float))  # (N,d)
+#         return np.column_stack([np.asarray(a, dtype=float).ravel() for a in args])
+
+#     def _call_vec(func, X):
+#         try:
+#             y = func(X)  # funcs that take (N,d)
+#         except TypeError:
+#             y = func(*[X[:, i] for i in range(X.shape[1])])  # funcs that take (x1,...)
+#         return np.asarray(y, dtype=float)
+
+#     def _proj_halfspace_box_min_norm(b, rhs, u_min, u_max):
+#         """
+#         Solve min 0.5||u||^2 s.t. b·u <= rhs, u ∈ [u_min,u_max] (elementwise).
+#         If box is None: projection onto half-space:
+#             u* = 0 if 0 satisfies; else u* = (rhs / ||b||^2) b.
+#         With box: KKT ⇒ u_i(λ) = clip(-λ b_i, [u_min_i,u_max_i]).
+#         Find λ≥0 s.t. s(λ)=b·u(λ)=rhs by 1D bisection.
+#         If infeasible even at saturation, return the saturated point.
+#         """
+#         b = np.asarray(b, dtype=float)
+#         m = b.shape[0]
+
+#         # Unbounded case
+#         if u_min is None:
+#             if rhs >= 0.0:
+#                 return np.zeros(m, dtype=float)
+#             bn = float(np.dot(b, b)) + eps
+#             return (rhs / bn) * b
+
+#         # If 0 already feasible, it's the min-norm solution.
+#         if rhs >= 0.0:
+#             # return projection of 0 into the box (handles boxes not containing 0)
+#             return np.minimum(np.maximum(np.zeros(m, dtype=float), u_min), u_max)
+
+#         # Handle b ≈ 0 separately: constraint is 0 <= rhs (infeasible if rhs<0)
+#         if np.all(np.abs(b) < 1e-15):
+#             # No direction helps; pick min-norm point in the box.
+#             u0 = np.minimum(np.maximum(np.zeros(m, dtype=float), u_min), u_max)
+#             return u0  # constraint remains violated but QP infeasible
+
+#         def u_of_lambda(lmbda):
+#             u = -lmbda * b
+#             return np.minimum(np.maximum(u, u_min), u_max)
+
+#         # Find a large λ where s(λ)=b·u(λ) <= rhs (if possible)
+#         lambdas_hit = []
+#         for i in range(m):
+#             bi = b[i]
+#             if abs(bi) < eps:
+#                 continue
+#             if np.isfinite(u_min[i]):
+#                 cand = -u_min[i] / bi
+#                 if cand > 0:
+#                     lambdas_hit.append(cand)
+#             if np.isfinite(u_max[i]):
+#                 cand = -u_max[i] / bi
+#                 if cand > 0:
+#                     lambdas_hit.append(cand)
+#         lam_hi = (max(lambdas_hit) if lambdas_hit else 1.0) * 10.0 + 1.0
+
+#         for _ in range(8):
+#             if float(np.dot(b, u_of_lambda(lam_hi))) <= rhs:
+#                 break
+#             lam_hi *= 2.0
+
+#         s_hi = float(np.dot(b, u_of_lambda(lam_hi)))
+#         if s_hi > rhs + 1e-14:
+#             # even at saturation cannot meet the inequality → return saturated point
+#             return u_of_lambda(lam_hi)
+
+#         # Bisection for s(λ)=rhs
+#         lam_lo = 0.0
+#         for _ in range(60):
+#             lam_mid = 0.5 * (lam_lo + lam_hi)
+#             s_mid = float(np.dot(b, u_of_lambda(lam_mid)))
+#             if s_mid <= rhs:
+#                 lam_hi = lam_mid
+#             else:
+#                 lam_lo = lam_mid
+#         return u_of_lambda(lam_hi)
+
+#     def u_func(*args):
+#         X = _stack_inputs(*args)                      # (N,d)
+#         N, d = X.shape
+
+#         W = _call_vec(W_numpy, X).reshape(-1)         # (N,)
+#         gradW = _call_vec(grad_W_numpy, X)            # (N,d)
+
+#         f_val = _call_vec(f_numpy, X).reshape(N, d)   # (N,d)
+#         g_val = _call_vec(g_numpy, X)                 # (N,d,m)
+#         if g_val.ndim == 2:
+#             g_val = g_val[np.newaxis, ...]
+#         if g_val.shape[0] != N:
+#             g_val = np.broadcast_to(g_val, (N,) + g_val.shape[1:])
+#         _, _, m = g_val.shape
+
+#         # Lie terms
+#         a = np.einsum("nd,nd->n", gradW, f_val)       # (N,)
+#         b = np.einsum("nd,ndm->nm", gradW, g_val)     # (N,m)
+#         rhs = -c * W - a                              # (N,)
+
+#         U = np.zeros((N, m), dtype=float)
+#         if u_min is None:
+#             for i in range(N):
+#                 U[i] = _proj_halfspace_box_min_norm(b[i], rhs[i], None, None)
+#         else:
+#             u_min_row = np.broadcast_to(u_min, (N, m))
+#             u_max_row = np.broadcast_to(u_max, (N, m))
+#             for i in range(N):
+#                 U[i] = _proj_halfspace_box_min_norm(b[i], rhs[i], u_min_row[i], u_max_row[i])
+#         return U
+
+#     u_func.is_numpy_func = True
+#     return u_func
+
+
+def get_QP_controller(system, W_numpy, grad_W_numpy=None, c=1.0, eps=1e-12, h_fd=1e-6, use_osqp=False):
     """
-    Box-constrained CLF-QP (no slack):  minimize 0.5||u||^2
-    s.t.  a + b·u <= -c W(x),  with u ∈ [u_min, u_max] (box) if given.
-      a = ∇W·f(x),  b = ∇W·g(x)  (shape m)
-
-    Assumes:
-      system.f_numpy_vectorized : (N,d)->(N,d)
-      system.g_numpy_vectorized : (N,d)->(N,d,m)
-
-    Returns u_func(*args) that accepts (N,d) or (x1,x2,...,xd) and returns (N,m).
+    CLF-QP (no slack):  min 0.5||u||^2
+    s.t. a + b·u <= -c W(x),  u ∈ [u_min, u_max] (box).
+    If grad_W_numpy is None → central finite differences with step h_fd.
+    Returns u_func(*args) that accepts (N,d) or (x1,...,xd) and returns (N,m).
     """
-    import numpy as np
-
     f_numpy = system.f_numpy_vectorized
     g_numpy = system.g_numpy_vectorized
+    u_domain = getattr(system, "u_domain", None)
 
     if u_domain is not None:
-        u_min = np.asarray([lo for lo, _ in u_domain], float)
-        u_max = np.asarray([hi for _, hi in u_domain], float)
-        assert u_min.shape == u_max.shape
+        u_min = np.asarray([lo for lo, _ in u_domain], dtype=float)  # (m,)
+        u_max = np.asarray([hi for _, hi in u_domain], dtype=float)
+        if u_min.shape != u_max.shape:
+            raise ValueError("u_min/u_max shape mismatch.")
     else:
-        u_min = u_max = None  # interpreted as unbounded
+        u_min = u_max = None  # unbounded
 
+    # ---------------- helpers ----------------
     def _stack_inputs(*args):
         if len(args) == 1:
-            return np.atleast_2d(np.asarray(args[0], float))  # (N,d)
-        return np.column_stack([np.asarray(a, float).ravel() for a in args])
+            return np.atleast_2d(np.asarray(args[0], dtype=float))
+        return np.column_stack([np.asarray(a, dtype=float).ravel() for a in args])
 
     def _call_vec(func, X):
         try:
-            y = func(X)  # funcs that take (N,d)
+            y = func(X)
         except TypeError:
-            y = func(*[X[:, i] for i in range(X.shape[1])])  # funcs that take (x1,...)
-        return np.asarray(y, float)
+            y = func(*[X[:, i] for i in range(X.shape[1])])
+        return np.asarray(y, dtype=float)
 
-    def _proj_halfspace_box_min_norm(b, rhs, u_min, u_max):
-        """
-        Solve min 0.5||u||^2 s.t. b·u <= rhs, u ∈ [u_min,u_max] (elementwise).
-        If box is None, returns classical projection onto half-space:
-            u* = 0 if 0 satisfies; else u* = (rhs / ||b||^2) b.
-        With box: KKT gives u_i(λ) = clip(-λ b_i, [u_min_i,u_max_i]).
-        Find λ >= 0 s.t. s(λ)=b·u(λ)=rhs by 1D bisection. If infeasible (even all-saturated
-        gives s(∞) > rhs), return u at large λ (most negative along b within box).
-        """
-        m = b.shape[0]
+    def _grad_fd_central(Wf, X):
+        N, d = X.shape
+        G = np.empty((N, d), dtype=float)
+        for j in range(d):
+            e = np.zeros((1, d), dtype=float); e[0, j] = 1.0
+            Wp = _call_vec(Wf, X + h_fd * e).reshape(-1)
+            Wm = _call_vec(Wf, X - h_fd * e).reshape(-1)
+            G[:, j] = (Wp - Wm) / (2.0 * h_fd)
+        return G
 
-        # Unbounded case
+    def _proj_halfspace_box_min_norm_single(b, rhs, u_min, u_max):
+        """
+        Solve min 0.5||u||^2 s.t. b·u <= rhs, u ∈ [u_min,u_max].
+        Robust per-sample 1-D solve (no broadcasting tricks).
+        """
+        b = np.asarray(b, float)
+        m = b.size
+
+        # Unbounded
         if u_min is None:
             if rhs >= 0.0:
-                return np.zeros(m)
-            bn = np.dot(b, b) + eps
+                return np.zeros(m, float)
+            bn = float(np.dot(b, b)) + eps
             return (rhs / bn) * b
 
-        # If 0 already feasible, it's the min-norm solution.
+        # If 0 is feasible → min-norm in box (projection of 0)
         if rhs >= 0.0:
-            return np.zeros(m)
+            return np.minimum(np.maximum(0.0, u_min), u_max)
 
-        # Precompute saturation thresholds for each coord.
-        # For b_i > 0: u_i(λ) = clip(-λ b_i, [u_min,u_max]) decreases with λ
-        # For b_i < 0: same monotonicity holds for s(λ)=Σ b_i u_i(λ)
+        # Degenerate b
+        if np.all(np.abs(b) < 1e-15):
+            return np.minimum(np.maximum(0.0, u_min), u_max)
+
         def u_of_lambda(lmbda):
             u = -lmbda * b
-            if u_min is not None:
-                u = np.minimum(np.maximum(u, u_min), u_max)
-            return u
+            return np.minimum(np.maximum(u, u_min), u_max)
 
-        # s(λ) is monotone nonincreasing. Need s(λ*) = rhs if possible.
-        s0 = 0.0  # at λ=0
-        if s0 <= rhs + 1e-14:
-            return np.zeros(m)
-
-        # Find an upper λ where all coords are saturated (or big enough)
-        # Compute per-dim λ at which -λ b_i hits a bound, take a big multiple of max.
+        # Initial λ_hi from bound hits (positive only)
         lambdas_hit = []
         for i in range(m):
             bi = b[i]
             if abs(bi) < eps:
                 continue
-            # Solve -λ bi = bound  →  λ = -bound/bi
-            cand = []
             if np.isfinite(u_min[i]):
-                cand.append(-u_min[i] / bi)
+                cand = -u_min[i] / bi
+                if cand > 0:
+                    lambdas_hit.append(cand)
             if np.isfinite(u_max[i]):
-                cand.append(-u_max[i] / bi)
-            # Keep positive lambdas
-            lambdas_hit += [c for c in cand if c > 0]
+                cand = -u_max[i] / bi
+                if cand > 0:
+                    lambdas_hit.append(cand)
         lam_hi = (max(lambdas_hit) if lambdas_hit else 1.0) * 10.0 + 1.0
 
-        # Ensure lam_hi large enough
-        for _ in range(8):
-            if np.dot(b, u_of_lambda(lam_hi)) <= rhs:
+        # Grow lam_hi until feasible or saturated
+        for _ in range(10):
+            if float(np.dot(b, u_of_lambda(lam_hi))) <= rhs:
                 break
             lam_hi *= 2.0
 
-        # If even at huge λ the constraint is still violated, return saturated.
-        s_hi = np.dot(b, u_of_lambda(lam_hi))
+        s_hi = float(np.dot(b, u_of_lambda(lam_hi)))
         if s_hi > rhs + 1e-14:
-            return u_of_lambda(lam_hi)
+            return u_of_lambda(lam_hi)  # infeasible even at saturation
 
-        # Bisection on λ for s(λ) = rhs
-        lam_lo, lam_hi = 0.0, lam_hi
+        # Bisection
+        lam_lo = 0.0
         for _ in range(60):
             lam_mid = 0.5 * (lam_lo + lam_hi)
-            s_mid = np.dot(b, u_of_lambda(lam_mid))
+            s_mid = float(np.dot(b, u_of_lambda(lam_mid)))
             if s_mid <= rhs:
                 lam_hi = lam_mid
             else:
                 lam_lo = lam_mid
         return u_of_lambda(lam_hi)
 
+    def _qp_osqp_batch(b, rhs, u_min, u_max):
+        import scipy.sparse as sp
+        import osqp
+        N, m = b.shape
+        U = np.zeros((N, m), float)
+
+        P = sp.eye(m, format="csc")
+        q = np.zeros(m)
+
+        # Prebuild identity once to reduce overhead
+        I = sp.eye(m, format="csc")
+
+        for i in range(N):
+            A = sp.vstack([I, sp.csr_matrix(b[i][None, :])]).tocsc()
+            l = np.hstack([u_min, -np.inf])
+            u = np.hstack([u_max, rhs[i]])
+            prob = osqp.OSQP()
+            prob.setup(P=P, q=q, A=A, l=l, u=u, verbose=False, polish=True,
+                       eps_abs=1e-10, eps_rel=1e-10, max_iter=2000)
+            res = prob.solve()
+            ui = res.x
+            if ui is None or res.info.status_val not in (1, 2):  # solved/solved inaccurate
+                ui = np.minimum(np.maximum(0.0, u_min), u_max)
+            U[i] = ui
+        return U
+
+    # ---------------- controller ----------------
     def u_func(*args):
-        X = _stack_inputs(*args)                      # (N,d)
+        X = _stack_inputs(*args)                 # (N,d)
         N, d = X.shape
 
-        W = _call_vec(W_numpy, X).reshape(-1)         # (N,)
-        gradW = _call_vec(grad_W_numpy, X)            # (N,d)
+        W = _call_vec(W_numpy, X).reshape(-1)
+        gradW = _grad_fd_central(W_numpy, X) if grad_W_numpy is None else _call_vec(grad_W_numpy, X)
 
-        f_val = _call_vec(f_numpy, X).reshape(N, d)   # (N,d)
-        g_val = _call_vec(g_numpy, X)                 # (N,d,m)
+        f_val = _call_vec(f_numpy, X).reshape(N, d)
+        g_val = _call_vec(g_numpy, X)
         if g_val.ndim == 2:
-            g_val = g_val[np.newaxis, ...]
-        if g_val.shape[0] != N:
+            g_val = np.broadcast_to(g_val, (N,) + g_val.shape)
+        elif g_val.ndim == 3 and g_val.shape[0] != N:
             g_val = np.broadcast_to(g_val, (N,) + g_val.shape[1:])
         _, _, m = g_val.shape
 
-        # Lie terms
-        a = np.einsum("nd,nd->n", gradW, f_val)       # (N,)
-        b = np.einsum("nd,ndm->nm", gradW, g_val)     # (N,m)
-        rhs = -c * W - a                               # (N,)
+        a = np.einsum("nd,nd->n", gradW, f_val)          # (N,)
+        b = np.einsum("nd,ndm->nm", gradW, g_val)        # (N,m)
+        rhs = -c * W - a                                 # (N,)
 
-        U = np.zeros((N, m), float)
         if u_min is None:
-            for i in range(N):
-                U[i] = _proj_halfspace_box_min_norm(b[i], rhs[i], None, None)
-        else:
-            u_min_row = np.broadcast_to(u_min, (N, m))
-            u_max_row = np.broadcast_to(u_max, (N, m))
-            for i in range(N):
-                U[i] = _proj_halfspace_box_min_norm(b[i], rhs[i], u_min_row[i], u_max_row[i])
+            # Closed form per row (no box)
+            bn = np.sum(b * b, axis=1) + eps
+            lam = np.where(rhs >= 0.0, 0.0, rhs / bn)
+            U = lam[:, None] * b
+            return U
+
+        if use_osqp:
+            try:
+                return _qp_osqp_batch(b, rhs, u_min, u_max)
+            except Exception:
+                pass  # fall back to bisection loop below
+
+        # Safe per-sample solver (robust; avoids broadcasting issues)
+        U = np.zeros((N, m), float)
+        umin_row = np.broadcast_to(u_min, (N, m))
+        umax_row = np.broadcast_to(u_max, (N, m))
+        for i in range(N):
+            U[i] = _proj_halfspace_box_min_norm_single(b[i], rhs[i], umin_row[i], umax_row[i])
         return U
 
     u_func.is_numpy_func = True

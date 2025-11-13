@@ -80,11 +80,155 @@ def plot_accumulated_cost(system, model_path, elm_model, u_func, Q, R, T=10,
         cost_data.to_csv(csv_file_path, index=False)
 
 
+# def simulate_trajectories(system, model_path, n=50, T=20, 
+#                           closed_loop_f_numpy=None, plot_control=False,
+#                           u_func=None, barrier=None, max_trials=5000,
+#                           plot_barrier=False, debug=False,
+#                           method='RK45', rtol=1e-4, atol=1e-8,
+#                           max_step=0.2):
+
+#     print(f"Simulating {n} trajectories from random initial conditions...")
+#     fig, ax = plt.subplots()
+#     domain = system.domain
+
+#     if system.system_type == "DynamicalSystem":
+#         f = lambda t, x: system.f_numpy_vectorized(x)
+#     else:
+#         if closed_loop_f_numpy is None:
+#             closed_loop_f_numpy = system.closed_loop_f_numpy
+#         f = lambda t, x: closed_loop_f_numpy(x)
+
+#     all_u_values, all_h_values, all_t_values = [], [], []
+#     lyznet.tik()
+
+#     # for _ in range(n):
+#     for _ in tqdm(range(n), desc="Trajectories", unit="traj"):
+#         # --- pick initial_conditions ---
+#         if barrier is None:
+#             # conservative shrunken box
+#             half_domain = [[d[0] / 3.0, d[1] / 3.0] for d in domain]
+#             initial_conditions = [random.uniform(*d) for d in half_domain]
+#         else:
+#             # full domain but require barrier(x0) <= 1.0; fallback to conservative box
+#             found = False
+#             for _try in range(max_trials):
+#                 x0 = [random.uniform(*d) for d in domain]
+#                 try:
+#                     # val = float(np.asarray(barrier(x0)).squeeze())
+#                     val = float(np.asarray(barrier(*x0)).squeeze())
+#                 except Exception:
+#                     val = np.inf
+#                 if np.isfinite(val) and val <= 1.0:
+#                     initial_conditions = x0
+#                     found = True
+#                     break
+#             if not found:
+#                 print("[WARN] No IC with barrier<=1 found; using conservative domain.")
+#                 half_domain = [[d[0] / 3.0, d[1] / 3.0] for d in domain]
+#                 initial_conditions = [random.uniform(*d) for d in half_domain]
+#         # --- end IC selection ---
+
+#         # debug = True
+#         if debug:
+#             print(f"[DEBUG] Trajectory {_+1}/{n}: x0={np.round(initial_conditions,4)}")
+#             if barrier is not None:
+#                 print(f"[DEBUG] barrier(x0)={val:.4f}")
+#             evals = {'n': 0}
+
+#         def rhs(t, y):
+#             out = f(t, y)
+#             out = np.asarray(out, float).reshape(-1)   # <-- ensure 1-D
+#             if debug:
+#                 evals['n'] += 1
+#                 if (evals['n'] % 5000) == 0:
+#                     print(f"[DEBUG] f evals={evals['n']}, t={t:.4f}")
+#             return out
+
+#         sol = solve_ivp(rhs, [0, T], initial_conditions,
+#                         method=method, rtol=rtol, atol=atol, max_step=max_step)
+
+#         # sol = solve_ivp(rhs, [0, T], initial_conditions,
+#         #                 method='LSODA', rtol=1e-4, atol=1e-8, max_step=0.2)
+
+#         # sol = solve_ivp(rhs, [0, T], initial_conditions,
+#         #                 method='Radau', rtol=1e-3, atol=1e-6, max_step=0.02)
+
+#         # sol = solve_ivp(rhs, [0, T], initial_conditions, 
+#         #                 method='RK45', rtol=1e-3, atol=1e-6, max_step=0.1, 
+#         #                 # t_eval=np.linspace(0, T, 500)
+#         #                 )
+
+#         if debug:
+#             print(f"[DEBUG] t_end={sol.t[-1]:.4f}, steps={len(sol.t)}, status={sol.status}")
+
+#         for i in range(sol.y.shape[0]):
+#             ax.plot(sol.t, sol.y[i], linewidth=1,
+#                     label=f'Dimension {i+1}' if _ == 0 else "")
+
+#         if plot_control and u_func is not None:
+#             u_values = [u_func(x) for x in sol.y.T]
+#             all_u_values.append(u_values)
+#             all_t_values.append(sol.t)
+
+#         if plot_barrier and barrier is not None:
+#             # h_vals = [float(np.asarray(barrier(x)).squeeze()) for x in sol.y.T]
+#             h_vals = [float(np.asarray(barrier(*x)).squeeze()) for x in sol.y.T]
+#             all_h_values.append((sol.t, np.array(h_vals)))
+
+#     ax.set_xlabel('Time')
+#     ax.set_ylabel('States')
+#     ax.set_title('States Over Time')
+
+#     if not os.path.exists('results'):
+#         os.makedirs('results')
+#     plt.tight_layout() 
+#     plt.savefig(f'{model_path}_{n}_trajectories_[0,{T}].pdf', format='pdf', dpi=300)
+#     plt.close(fig)
+
+#     if plot_control and u_func is not None:
+#         fig_u, ax_u = plt.subplots()
+#         for u_vals, t_vals in zip(all_u_values, all_t_values):
+#             u_vals = np.array(u_vals)
+#             ax_u.plot(t_vals, u_vals[:, 0], label="Control Input $u(t)$")
+#         ax_u.set_xlabel('Time')
+#         ax_u.set_ylabel('Control Inputs') 
+#         ax_u.set_title('Control Inputs Over Time')
+#         plt.tight_layout() 
+#         plt.savefig(f'{model_path}_{n}_control_inputs_[0,{T}].pdf', format='pdf', dpi=300)
+#         plt.close(fig_u)
+
+#     # Plot barrier values along trajectories
+#     if barrier is not None and all_h_values:
+#         fig_h, ax_h = plt.subplots()
+#         for t_vals, h_vals in all_h_values:
+#             ax_h.plot(t_vals, h_vals, linewidth=1)
+#         ax_h.axhline(1.0, linestyle='--', color='k', linewidth=1.5)  # h=1 reference
+#         ax_h.set_xlabel('Time')
+#         ax_h.set_ylabel('$h(x(t))$')
+#         ax_h.set_title('Barrier values along trajectories')
+#         plt.tight_layout()
+#         plt.savefig(f'{model_path}_{n}_barrier_[0,{T}].pdf', format='pdf', dpi=300)
+#         plt.close(fig_h)
+
+#     lyznet.tok()
+
+
 def simulate_trajectories(system, model_path, n=50, T=20, 
                           closed_loop_f_numpy=None, plot_control=False,
                           u_func=None, barrier=None, max_trials=5000,
-                          plot_barrier=False):
-    print(f"Simulating {n} trajectories from random initial conditions...")
+                          plot_barrier=False, debug=False,
+                          method='RK45', rtol=1e-4, atol=1e-8, max_step=0.2,
+                          initial_conditions=None,        # NEW
+                          save_trajectories=False):       # NEW
+    """
+    initial_conditions:
+        - None -> fallback to sampling as before
+        - list/tuple of length d -> one fixed IC
+        - list of iterables -> multiple fixed ICs
+    save_trajectories:
+        - True -> save each trajectory to both CSV and NPZ
+    """
+    print(f"Simulating {n if initial_conditions is None else (1 if isinstance(initial_conditions[0], (int, float)) else len(initial_conditions))} trajectories...")
     fig, ax = plt.subplots()
     domain = system.domain
 
@@ -95,111 +239,129 @@ def simulate_trajectories(system, model_path, n=50, T=20,
             closed_loop_f_numpy = system.closed_loop_f_numpy
         f = lambda t, x: closed_loop_f_numpy(x)
 
-    all_u_values, all_h_values, all_t_values = [], [], []
-    lyznet.tik()
+    def eval_u(x_np):
+        if u_func is None:
+            return None
+        if hasattr(u_func, 'is_numpy_func') and u_func.is_numpy_func:
+            u = u_func(x_np)
+            return np.asarray(u, dtype=float).ravel()
+        x_tensor = torch.tensor(x_np, dtype=torch.float32).view(1, -1)
+        u = u_func(x_tensor).squeeze(0).detach().cpu().numpy()
+        return np.asarray(u, dtype=float).ravel()
 
-    # for _ in range(n):
-    for _ in tqdm(range(n), desc="Trajectories", unit="traj"):
-        # --- pick initial_conditions ---
-        if barrier is None:
-            # conservative shrunken box
-            half_domain = [[d[0] / 3.0, d[1] / 3.0] for d in domain]
-            initial_conditions = [random.uniform(*d) for d in half_domain]
+    # normalise initial_conditions into a list of vectors
+    if initial_conditions is None:
+        runs = range(n)
+    else:
+        if isinstance(initial_conditions, (list, tuple)) and len(initial_conditions) > 0 and isinstance(initial_conditions[0], (int, float)):
+            runs = [list(map(float, initial_conditions))]
         else:
-            # full domain but require barrier(x0) <= 1.0; fallback to conservative box
-            found = False
-            for _try in range(max_trials):
-                x0 = [random.uniform(*d) for d in domain]
-                try:
-                    # val = float(np.asarray(barrier(x0)).squeeze())
-                    val = float(np.asarray(barrier(*x0)).squeeze())
-                except Exception:
-                    val = np.inf
-                if np.isfinite(val) and val <= 1.0:
-                    initial_conditions = x0
-                    found = True
-                    break
-            if not found:
-                print("[WARN] No IC with barrier<=1 found; using conservative domain.")
+            runs = [list(map(float, ic)) for ic in initial_conditions]
+
+    all_u_values, all_h_values, all_t_values = [], [], []
+
+    lyznet.tik()
+    for idx, item in enumerate(runs):
+        # pick IC
+        if initial_conditions is None:
+            if barrier is None:
                 half_domain = [[d[0] / 3.0, d[1] / 3.0] for d in domain]
-                initial_conditions = [random.uniform(*d) for d in half_domain]
-        # --- end IC selection ---
+                x0 = [random.uniform(*d) for d in half_domain]
+            else:
+                found = False
+                for _try in range(max_trials):
+                    x0_try = [random.uniform(*d) for d in domain]
+                    try:
+                        val = float(np.asarray(barrier(*x0_try)).squeeze())
+                    except Exception:
+                        val = np.inf
+                    if np.isfinite(val) and val <= 1.0:
+                        x0 = x0_try
+                        found = True
+                        break
+                if not found:
+                    print("[WARN] No IC with barrier<=1 found; using conservative domain.")
+                    half_domain = [[d[0] / 3.0, d[1] / 3.0] for d in domain]
+                    x0 = [random.uniform(*d) for d in half_domain]
+        else:
+            x0 = item
 
-        # print(f"[DEBUG] Trajectory {_+1}/{n}: x0={np.round(initial_conditions,4)}")
-        # if barrier is not None:
-        #     print(f"[DEBUG] barrier(x0)={val:.4f}")
+        if debug:
+            print(f"[DEBUG] Trajectory {idx+1}: x0={np.round(x0,4)}")
 
-        # before solve_ivp
-        # evals = {'n': 0}
         def rhs(t, y):
             out = f(t, y)
-            out = np.asarray(out, float).reshape(-1)   # <-- ensure 1-D
-            # evals['n'] += 1
-            # if (evals['n'] % 5000) == 0:
-            #     print(f"[DEBUG] f evals={evals['n']}, t={t:.4f}")
-            return out
+            return np.asarray(out, float).reshape(-1)
 
-        sol = solve_ivp(rhs, [0, T], initial_conditions,
-                        method='LSODA', rtol=1e-3, atol=1e-6, max_step=0.2)
+        sol = solve_ivp(rhs, [0, T], x0,
+                        method=method, rtol=rtol, atol=atol, max_step=max_step)
 
-        # sol = solve_ivp(rhs, [0, T], initial_conditions,
-        #                 method='Radau', rtol=1e-3, atol=1e-6, max_step=0.02)
-
-        # sol = solve_ivp(f, [0, T], initial_conditions, method='RK45',
-        #                 t_eval=np.linspace(0, T, 500))
-
-        # print(f"[DEBUG] t_end={sol.t[-1]:.4f}, steps={len(sol.t)}, status={sol.status}")
-
+        # plot states
         for i in range(sol.y.shape[0]):
-            ax.plot(sol.t, sol.y[i], linewidth=1,
-                    label=f'Dimension {i+1}' if _ == 0 else "")
+            ax.plot(sol.t, sol.y[i], linewidth=1, label=f'Dimension {i+1}' if idx == 0 else "")
 
+        # control and barrier along the path
+        U = None
         if plot_control and u_func is not None:
-            u_values = [u_func(x) for x in sol.y.T]
-            all_u_values.append(u_values)
+            U = np.vstack([eval_u(x) for x in sol.y.T])
+            all_u_values.append(U)
             all_t_values.append(sol.t)
 
+        H = None
         if plot_barrier and barrier is not None:
-            # h_vals = [float(np.asarray(barrier(x)).squeeze()) for x in sol.y.T]
-            h_vals = [float(np.asarray(barrier(*x)).squeeze()) for x in sol.y.T]
-            all_h_values.append((sol.t, np.array(h_vals)))
+            H = np.array([float(np.asarray(barrier(*x)).squeeze()) for x in sol.y.T])
+            all_h_values.append((sol.t, H))
+
+        # save both CSV and NPZ if requested
+        if save_trajectories:
+            base_csv = f"{model_path}_traj{idx:03d}.csv"
+            base_npz = f"{model_path}_traj{idx:03d}.npz"
+            os.makedirs(os.path.dirname(model_path), exist_ok=True)
+
+            df = pd.DataFrame(sol.y.T, columns=[f"x{i+1}" for i in range(sol.y.shape[0])])
+            df.insert(0, "t", sol.t)
+            if U is not None:
+                for k in range(U.shape[1]):
+                    df[f"u{k+1}"] = U[:, k]
+            if H is not None:
+                df["h"] = H
+            df.to_csv(base_csv, index=False)
+
+            np.savez(base_npz, t=sol.t, X=sol.y.T, U=U, H=H, x0=np.array(x0, dtype=float), status=sol.status)
 
     ax.set_xlabel('Time')
     ax.set_ylabel('States')
     ax.set_title('States Over Time')
-
-    if not os.path.exists('results'):
-        os.makedirs('results')
-    plt.tight_layout() 
-    plt.savefig(f'{model_path}_{n}_trajectories_[0,{T}].pdf', format='pdf', dpi=300)
+    os.makedirs('results', exist_ok=True)
+    plt.tight_layout()
+    plt.savefig(f'{model_path}_{len(runs) if initial_conditions is not None else n}_trajectories_[0,{T}].pdf', format='pdf', dpi=300)
     plt.close(fig)
 
-    if plot_control and u_func is not None:
+    if plot_control and u_func is not None and all_u_values:
         fig_u, ax_u = plt.subplots()
-        for u_vals, t_vals in zip(all_u_values, all_t_values):
-            u_vals = np.array(u_vals)
-            ax_u.plot(t_vals, u_vals[:, 0], label="Control Input $u(t)$")
+        for U, t_vals in zip(all_u_values, all_t_values):
+            ax_u.plot(t_vals, U[:, 0], label="Control Input $u_1(t)$")
         ax_u.set_xlabel('Time')
-        ax_u.set_ylabel('Control Inputs') 
+        ax_u.set_ylabel('Control Inputs')
         ax_u.set_title('Control Inputs Over Time')
-        plt.tight_layout() 
-        plt.savefig(f'{model_path}_{n}_control_inputs_[0,{T}].pdf', format='pdf', dpi=300)
+        plt.tight_layout()
+        plt.savefig(f'{model_path}_{len(all_u_values)}_control_inputs_[0,{T}].pdf', format='pdf', dpi=300)
         plt.close(fig_u)
 
-    # Plot barrier values along trajectories
     if barrier is not None and all_h_values:
         fig_h, ax_h = plt.subplots()
         for t_vals, h_vals in all_h_values:
             ax_h.plot(t_vals, h_vals, linewidth=1)
-        ax_h.axhline(1.0, linestyle='--', color='k', linewidth=1.5)  # h=1 reference
+        ax_h.axhline(1.0, linestyle='--', color='k', linewidth=1.5)
         ax_h.set_xlabel('Time')
         ax_h.set_ylabel('$h(x(t))$')
         ax_h.set_title('Barrier values along trajectories')
         plt.tight_layout()
-        plt.savefig(f'{model_path}_{n}_barrier_[0,{T}].pdf', format='pdf', dpi=300)
+        plt.savefig(f'{model_path}_{len(all_h_values)}_barrier_[0,{T}].pdf', format='pdf', dpi=300)
         plt.close(fig_h)
 
     lyznet.tok()
+
 
 # def simulate_trajectories(system, model_path, n=50, T=20, 
 #                           closed_loop_f_numpy=None, plot_control=False,
@@ -274,33 +436,60 @@ def simulate_trajectories(system, model_path, n=50, T=20,
 #     lyznet.tok()
 
 
-def evaluate_vector_field(x1, x2, system, closed_loop_f_numpy):
+# def evaluate_vector_field(x1, x2, system, closed_loop_f_numpy, proj=(0, 1)):
+#     d = len(system.symbolic_vars)
+#     zero_dims = d - 2
+#     x_dims = [np.zeros_like(x1) for _ in range(zero_dims)]
+#     input_array = np.vstack(
+#         [x1.ravel(), x2.ravel()] + [x_dim.ravel() for x_dim in x_dims]
+#     ).T
+#     # print("input_array: ", input_array.shape)
+#     # f_values = [f_np(*input_array.T) for f_np in system.f_numpy]
+#     # f_values = system.f_numpy(*input_array.T)
+#     if system.system_type == "DynamicalSystem":
+#         f_values = system.f_numpy_vectorized(input_array).T 
+#         # print(f_values.shape)
+#     else: 
+#         # # For non-autonomous systems, ensure closed_loop_f_numpy is provided
+#         if closed_loop_f_numpy is None:
+#             # raise ValueError("The system is not autonomous, "
+#             #                  "but a closed-loop vector field is not given.")
+#             closed_loop_f_numpy = system.closed_loop_f_numpy
+#         f_values = closed_loop_f_numpy(input_array).T
+#     f_values = np.array(f_values)[:2]  # Only taking first two dimensions
+#     # print("f_values: ", f_values.shape)
+#     return f_values[0].reshape(x1.shape), f_values[1].reshape(x2.shape)
+
+
+def evaluate_vector_field(xa, xb, system, closed_loop_f_numpy, proj=(0, 1)):
     d = len(system.symbolic_vars)
-    zero_dims = d - 2
-    x_dims = [np.zeros_like(x1) for _ in range(zero_dims)]
-    input_array = np.vstack(
-        [x1.ravel(), x2.ravel()] + [x_dim.ravel() for x_dim in x_dims]
-    ).T
-    # print("input_array: ", input_array.shape)
-    # f_values = [f_np(*input_array.T) for f_np in system.f_numpy]
-    # f_values = system.f_numpy(*input_array.T)
+    i, j = proj
+
+    # build the slice on the (i,j) plane with other dims = 0
+    coord_list = []
+    for k in range(d):
+        if k == i:
+            coord_list.append(xa.ravel())
+        elif k == j:
+            coord_list.append(xb.ravel())
+        else:
+            coord_list.append(np.zeros_like(xa.ravel()))
+    input_array = np.vstack(coord_list).T  # (N, d)
+
     if system.system_type == "DynamicalSystem":
-        f_values = system.f_numpy_vectorized(input_array).T 
-        # print(f_values.shape)
-    else: 
-        # # For non-autonomous systems, ensure closed_loop_f_numpy is provided
+        F = system.f_numpy_vectorized(input_array).T  # (d, N)
+    else:
         if closed_loop_f_numpy is None:
-            # raise ValueError("The system is not autonomous, "
-            #                  "but a closed-loop vector field is not given.")
             closed_loop_f_numpy = system.closed_loop_f_numpy
-        f_values = closed_loop_f_numpy(input_array).T
-    f_values = np.array(f_values)[:2]  # Only taking first two dimensions
-    # print("f_values: ", f_values.shape)
-    return f_values[0].reshape(x1.shape), f_values[1].reshape(x2.shape)
+        F = closed_loop_f_numpy(input_array).T  # (d, N)
+
+    DX = F[i].reshape(xa.shape)
+    DY = F[j].reshape(xb.shape)
+    return DX, DY
 
 
-def plot_phase_portrait(Xd, Yd, system, closed_loop_f_numpy=None):
-    DX, DY = evaluate_vector_field(Xd, Yd, system, closed_loop_f_numpy)
+def plot_phase_portrait(Xd, Yd, system, closed_loop_f_numpy=None, proj=(0, 1)):
+    DX, DY = evaluate_vector_field(Xd, Yd, system, closed_loop_f_numpy, proj)
     # print("DX: ", DX)
     # print("DY: ", DY)
     plt.streamplot(Xd, Yd, DX, DY, color='gray', linewidth=0.5, density=0.8, 
@@ -360,7 +549,9 @@ def plot_V(system, net=None, model_path=None, V_list=None, c_lists=None,
            obstacles=None, plot_control=True, h=None, bias_correction=False,
            surface_func=None, proj=(0, 1), data=None, data_labels=None,
            data_paths=None, title_surface="Learned Lyapunov Function",
-           title_contour="Level Sets", barrier=None, plot_barrier=None):
+           title_contour="Level Sets", barrier=None, plot_barrier=None,
+           method="RK45", rtol=1e-4, atol=1e-8, max_step=0.2,
+           initial_conditions=None, save_trajectories=False):
 
     domain = system.domain
     d = len(system.symbolic_vars)
@@ -542,7 +733,9 @@ def plot_V(system, net=None, model_path=None, V_list=None, c_lists=None,
 
         if phase_portrait is not None:
             plot_phase_portrait(x1, x2, system, 
-                                closed_loop_f_numpy=closed_loop_f_numpy)
+                                closed_loop_f_numpy=closed_loop_f_numpy,
+                                proj=proj
+                                )
 
         # ax2.set_xlabel(r'$x_1$', fontsize=24)
         # ax2.set_ylabel(r'$x_2$', fontsize=24)
@@ -571,7 +764,11 @@ def plot_V(system, net=None, model_path=None, V_list=None, c_lists=None,
                               plot_control=plot_control,
                               u_func=u_func,
                               barrier=barrier,
-                              plot_barrier=plot_barrier
+                              plot_barrier=plot_barrier,
+                              method=method, atol=atol, rtol=rtol, 
+                              max_step=max_step,
+                              initial_conditions=initial_conditions,
+                              save_trajectories=save_trajectories
                               )
 
     if plot_cost is not None:

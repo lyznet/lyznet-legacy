@@ -252,20 +252,145 @@ def local_stability_verifier(system, tol=1e-4, accuracy=1e-5, h=None,
     return c_best
 
 
+def ensure_hurwitz(A, B, P, K0=None, gamma_init=1.0, gamma_max=1e3, step=1.5, 
+                   tol=1e-10):
+    """
+    If K0 makes S:=P(A+BK)+(A+BK)^T P ≺ 0, return K0.
+    Else, search K = -gamma * B^T P (gamma ↑) until S ≺ 0.
+
+    Returns: (K, gamma, eigs_Acl)
+    """
+    A = np.asarray(A, float); B = np.asarray(B, float); P = np.asarray(P, float)
+
+    def lyap_ok(Acl):
+        S = P @ Acl + Acl.T @ P
+        lam_max = np.linalg.eigvalsh(0.5*(S+S.T)).max()
+        return lam_max < -tol, lam_max
+
+    def spec_ok(Acl):
+        eigs = np.linalg.eigvals(Acl)
+        return np.all(np.real(eigs) < 0), eigs
+
+    # 1) Try K0
+    if K0 is not None:
+        K = np.asarray(K0, float)
+        Acl = A + B @ K
+        ok_lyap, lam_min = lyap_ok(Acl)
+        if ok_lyap:
+            _, eigs = spec_ok(Acl)
+            return K, None, eigs  # accepted K0
+
+    # 2) Search K = -gamma B^T P
+    gamma = gamma_init
+    while gamma <= gamma_max:
+        K = -gamma * (B.T @ P)
+        Acl = A + B @ K
+        ok_lyap, lam_min = lyap_ok(Acl)
+        if ok_lyap:
+            _, eigs = spec_ok(Acl)
+            return K, gamma, eigs
+        gamma *= step
+
+    raise RuntimeError("Failed to find stabilizing K with S ≺ 0 up to gamma_max.")
+
+
 def local_stabilization_verifier(system, tol=1e-4, accuracy=1e-5, c_max=1000, 
                                  h=None):
     if system.P is None:
+        print("Warning: P not available; cannot verify local stabilization with a quadratic CLF.")
         return
+    
     print('_' * 50)
     print("Verifying stabilization by linear controller...")
-    u = sp.Matrix(system.K) * sp.Matrix(system.symbolic_vars)
+
+    # Ensure Hurwitz (use provided K as warm start)
+    K, _, _ = ensure_hurwitz(system.A, system.B, system.P, K0=system.K)
+
+    print("K: ", K)
+
+    # Closed-loop system xdot = f + g(Kx)
+    u = sp.Matrix(K) * sp.Matrix(system.symbolic_vars)
     f_u = lyznet.get_closed_loop_f_expr(system.symbolic_f, system.symbolic_g, 
                                         u, system.symbolic_vars)
     closed_loop_sys = lyznet.DynamicalSystem(f_u, system.domain, system.name)
-    # use P from LQR solution instead of solving P again
-    closed_loop_sys.P = system.P
-    c1_P = lyznet.local_stability_verifier(closed_loop_sys, h=h, 
+    print("closed_loop_sys.P: ", closed_loop_sys.P)
+    closed_loop_sys.P = system.P  # reuse P from LQR
+    print("closed_loop_sys.P: ", closed_loop_sys.P)
+
+    # Inner/outer verified levels (unbounded-control analysis)
+    c1_P = lyznet.local_stability_verifier(closed_loop_sys, h=h, tol=tol,
                                            accuracy=accuracy, c_max=c_max)
     c2_P = lyznet.quadratic_reach_verifier(closed_loop_sys, c1_P, c_max=c_max,
-                                           accuracy=accuracy, h=h)
-    return c2_P
+                                           tol=tol, accuracy=accuracy, h=h)
+
+    # If neither u_norm_bound nor u_domain is present, return unbounded result
+    has_box = getattr(system, "u_domain", None) is not None
+    u_norm_bound = system.u_norm_bound
+    has_ball = (u_norm_bound is not None) and (u_norm_bound >= 0)
+
+    if not has_box and not has_ball:
+        return c2_P
+
+    print("Verifying local stabilization with bounded controls (conservative)...")
+    if has_ball:
+        print(f"Control bound: ||u||_2 ≤ {u_norm_bound}")
+    elif has_box:
+        print("Control bounds:", ", ".join([f"[{umin}, {umax}]" for (umin, umax) in system.u_domain]))
+
+    config = lyznet.utils.config_dReal(number_of_jobs=32, tol=tol)
+
+    # dReal variables
+    x = [dreal.Variable(f"x{i}") for i in range(1, len(system.symbolic_vars) + 1)]
+
+    # V(x) = xᵀ P x
+    V = dreal.Expression(0)
+    for i in range(len(x)):
+        for j in range(len(x)):
+            V += x[i] * float(system.P[i][j]) * x[j]
+
+    # state domain box
+    xlim = system.domain
+    x_box = None
+    for i, xi in enumerate(x):
+        a, b = float(xlim[i][0]), float(xlim[i][1])
+        term = dreal.logical_and(xi >= a, xi <= b)
+        x_box = term if x_box is None else dreal.logical_and(x_box, term)
+
+    # u = Kx
+    K_np = np.array(K, dtype=float)
+    u_exprs = []
+    for r in range(K_np.shape[0]):
+        expr = dreal.Expression(0)
+        for c in range(K_np.shape[1]):
+            expr += K_np[r, c] * x[c]
+        u_exprs.append(expr)
+
+    # u-constraint (ball takes precedence over box)
+    if has_ball:
+        # ||u||_2 ≤ B  ⇔  Σ u_j^2 ≤ B^2  (no sqrt; numerically nicer)
+        B2 = float(u_norm_bound) * float(u_norm_bound)
+        u_ball = (sum(uj * uj for uj in u_exprs) <= dreal.Expression(B2))
+        u_constr = u_ball
+    else:
+        # Box: u_j ∈ [umin_j, umax_j]
+        u_box = None
+        for j, uj in enumerate(u_exprs):
+            umin, umax = float(system.u_domain[j][0]), float(system.u_domain[j][1])
+            term = dreal.logical_and(uj >= umin, uj <= umax)
+            u_box = term if u_box is None else dreal.logical_and(u_box, term)
+        u_constr = u_box
+
+    # decision: largest c ≤ c2_P such that (x ∈ box ∧ V(x) ≤ c) ⇒ (u satisfies bound)
+    def Check_u_bounded(c):
+        antecedent = dreal.logical_and(x_box, V <= c)
+        condition = dreal.logical_imply(antecedent, u_constr)
+        return dreal.CheckSatisfiability(dreal.logical_not(condition), config)
+
+    c_bounded = lyznet.utils.bisection_glb(Check_u_bounded, 0.0, float(c2_P), accuracy)
+
+    if c_bounded < c2_P:
+        print(f"Verified level tightened by control bounds: xᵀ P x ≤ {c_bounded} (was {c2_P}).")
+        return c_bounded
+    else:
+        print(f"Verified level remains the same with bounded controls: xᵀ P x ≤ {c2_P}.")
+        return c2_P
