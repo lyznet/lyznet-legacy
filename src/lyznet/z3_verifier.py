@@ -172,6 +172,7 @@ def z3_quadratic_verifier(system, c_max=1000, accuracy=1e-3, h=None):
     condition = z3_x_non_zero
 
     # Optional safety constraints h(x) < 1
+    safe_set_z3 = None
     if h is not None and len(h) > 0:
         h_z3_list = [
             lyznet.utils.sympy_to_z3(hi, subs, func_subs, extra_constraints)
@@ -253,6 +254,7 @@ def z3_lf_verifier(system, net=None, V_sympy=None, c1_V=None, c_max=100,
     V_positive_condition = z3.Implies(z3_x_non_zero, V_net_z3 > 0)
 
     # Optional safety constraints h(x) < 1
+    safe_set_z3 = None
     if h is not None and len(h) > 0:
         h_z3_list = [
             lyznet.utils.sympy_to_z3(hi, subs, func_subs, extra_constraints)
@@ -502,6 +504,7 @@ def z3_clf_verifier(system, net=None, V_sympy=None, c_max=100, accuracy=1e-2,
     V_positive_condition = z3.Implies(z3_x_non_zero, V_net_z3 > 0)
 
     # Optional safety constraints h(x) < 1
+    safe_set_z3 = None
     if h is not None and len(h) > 0:
         h_z3_list = [
             lyznet.utils.sympy_to_z3(hi, subs, func_subs, extra_constraints)
@@ -750,6 +753,7 @@ def z3_quadratic_clf_verifier(system, c_max=1000, accuracy=1e-3, h=None):
     condition = z3.And(LgV_zero_z3, z3_x_non_zero)
 
     # Optional safety constraints h(x) < 1
+    safe_set_z3 = None
     if h is not None and len(h) > 0:
         h_z3_list = [
             lyznet.utils.sympy_to_z3(hi, subs, func_subs, extra_constraints)
