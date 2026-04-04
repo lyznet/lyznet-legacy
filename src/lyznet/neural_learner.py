@@ -411,10 +411,10 @@ def Zubov_control_loss(x, net, system, mu=0.1, f_torch=None, g_torch=None):
 
     N = x.shape[0]
     R_inv_torch = torch.tensor(
-        np.linalg.inv(system.R), dtype=torch.float32
+        np.linalg.inv(system.R), dtype=torch.float32, device=x.device
     ).repeat(N, 1, 1)
 
-    g_torch_value = g_torch(x).transpose(1, 2)
+    g_torch_value = g_values.transpose(1, 2)
 
     # Compute u using the original formula
     u_values = -0.5 * torch.bmm(
@@ -431,8 +431,8 @@ def Zubov_control_loss(x, net, system, mu=0.1, f_torch=None, g_torch=None):
     f_u_values = f_term + gu_term
 
     # Cost terms
-    Q_torch = torch.tensor(system.Q, dtype=torch.float32).repeat(N, 1, 1)
-    R_torch = torch.tensor(system.R, dtype=torch.float32).repeat(N, 1, 1)
+    Q_torch = torch.tensor(system.Q, dtype=torch.float32, device=x.device).repeat(N, 1, 1)
+    R_torch = torch.tensor(system.R, dtype=torch.float32, device=x.device).repeat(N, 1, 1)
 
     # u^T * R * u
     u_cost = torch.bmm(
