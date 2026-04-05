@@ -1681,11 +1681,11 @@ def neural_learner(system, data=None, loss_mode='Zubov', layer=3, width=10,
     if not overwrite:
         if os.path.isfile(model_path):
             print("Model exists. Loading model...")
-            net = torch.load(model_path, map_location=device)
+            net = torch.load(model_path, map_location=device, weights_only=False)
             print(f"Model loaded: {model_path}")
             if u_net is not None and os.path.isfile(model_path_u):
                 print(f"Loading existing u_net model from {model_path_u}")
-                u_net = torch.load(model_path_u, map_location=device)
+                u_net = torch.load(model_path_u, map_location=device, weights_only=False)
                 print(f"u_net model loaded: {model_path_u}")
                 return net, u_net, model_path, model_path_u
             else:

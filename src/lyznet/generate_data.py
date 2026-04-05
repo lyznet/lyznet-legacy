@@ -457,14 +457,22 @@ def generate_pmp_data(system, n_samples=None, T=200, N=1000, tol=1e-5, mu=0.1,
         solution = solve_bvp(lambda t, y: pmp_odes(t, y), 
                              lambda ya, yb: boundary_conditions(ya, yb, x0), t, 
                              y_guess, tol=tol, max_nodes=max_nodes)
-
-        if solution.success:
-            y_initial = solution.sol(0)
-            V_initial = y_initial[2*d:]  # Extract V at t=0
-            w_fine = np.tanh(mu * V_initial)
-            return np.array(x0), w_fine
-        else:
+        
+        if not solution.success:
             return None, None
+
+        if solution.y is None or not np.isfinite(solution.y).all():
+            return None, None
+
+        y_initial = solution.y[:, 0]
+        V_initial = y_initial[2*d:]
+
+        if np.any(V_initial < 0):
+            return None, None
+
+        w_fine = np.tanh(mu * V_initial)
+
+        return np.array(x0), w_fine
 
     # Check if data already exists and load it
     if os.path.exists(t_filename) and not overwrite:
