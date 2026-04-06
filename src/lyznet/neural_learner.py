@@ -1513,21 +1513,30 @@ def generate_model_path(system, data, N, max_epoch,
     return f"{base_path}.pt"
 
 
-def training_loop(system, net, x_train, optimizer, data_tensor, max_epoch, 
+def training_loop(system, net, x_train, optimizer, data_tensor, max_epoch,
                   batch_size, loss_mode, v_max, transform, omega, u_func,
                   f_torch, g_torch, R_inv, K, V_clf, V_net, c2_V, u_net,
                   optimizer_u, h_torch, boundary_points, c2_P, clf_cutoff,
-                  clf_gain, CLBF_torch):
+                  clf_gain, CLBF_torch, lbfgs_start_epoch, lbfgs_lr, data_stop_epoch):
     num_samples = x_train.shape[0]
     num_batches = num_samples // batch_size
 
     max_epoch_loss = float('inf')
     average_epoch_loss = float('inf')
     epoch = 0
-
     start_time = time.time()
 
-    while ((average_epoch_loss > 1e-5 or max_epoch_loss > 1e-5) 
+    lbfgs_optimizer = None
+    if lbfgs_start_epoch is not None:
+        lbfgs_optimizer = torch.optim.LBFGS(
+            net.parameters(),
+            lr=lbfgs_lr,
+            max_iter=20,
+            history_size=50,
+            line_search_fn="strong_wolfe"
+        )
+
+    while ((average_epoch_loss > 1e-5 or max_epoch_loss > 1e-5)
            and epoch < max_epoch):
         total_loss = 0.0
         losses = []
@@ -1535,39 +1544,73 @@ def training_loop(system, net, x_train, optimizer, data_tensor, max_epoch,
         indices = torch.randperm(num_samples)
         x_train_shuffled = x_train[indices]
 
-        progress_bar = tqdm(range(num_batches), desc=f"Epoch {epoch + 1}", 
+        use_lbfgs_now = (
+            lbfgs_optimizer is not None and epoch >= lbfgs_start_epoch
+        )
+
+        progress_bar = tqdm(range(num_batches), desc=f"Epoch {epoch + 1}",
                             unit="batch", leave=False)
+
+        if data_stop_epoch is not None and epoch >= data_stop_epoch:
+            current_data_tensor = None
+        else:
+            current_data_tensor = data_tensor
+
         for i in progress_bar:
             batch_start = i * batch_size
             batch_end = (i + 1) * batch_size
             x_batch = x_train_shuffled[batch_start:batch_end].to(device)
 
-            loss = loss_function_selector(loss_mode, net, x_batch, 
-                                          system, data_tensor, 
-                                          v_max, transform, omega, u_func,
-                                          f_torch, g_torch, R_inv, K, V_clf,
-                                          V_net, c2_V, u_net, h_torch, 
-                                          boundary_points, c2_P, clf_cutoff,
-                                          clf_gain, CLBF_torch)
+            if use_lbfgs_now:
+                def closure():
+                    lbfgs_optimizer.zero_grad()
+                    if optimizer_u is not None:
+                        optimizer_u.zero_grad()
 
-            optimizer.zero_grad()
-            if optimizer_u is not None:
-                optimizer_u.zero_grad()
+                    loss = loss_function_selector(
+                        loss_mode, net, x_batch, system, current_data_tensor,
+                        v_max, transform, omega, u_func,
+                        f_torch, g_torch, R_inv, K, V_clf,
+                        V_net, c2_V, u_net, h_torch,
+                        boundary_points, c2_P, clf_cutoff,
+                        clf_gain, CLBF_torch
+                    )
+                    loss.backward()
+                    return loss
 
-            loss.backward()
-            optimizer.step()
-            if optimizer_u is not None:
-                optimizer_u.step()
+                loss = lbfgs_optimizer.step(closure)
 
-            total_loss += loss.item()
-            losses.append(loss.item())
+                if optimizer_u is not None:
+                    optimizer_u.step()
+            else:
+                loss = loss_function_selector(
+                    loss_mode, net, x_batch, system, current_data_tensor,
+                    v_max, transform, omega, u_func,
+                    f_torch, g_torch, R_inv, K, V_clf,
+                    V_net, c2_V, u_net, h_torch,
+                    boundary_points, c2_P, clf_cutoff,
+                    clf_gain, CLBF_torch
+                )
 
-            progress_bar.set_postfix(loss=loss.item())
+                optimizer.zero_grad()
+                if optimizer_u is not None:
+                    optimizer_u.zero_grad()
+
+                loss.backward()
+                optimizer.step()
+
+                if optimizer_u is not None:
+                    optimizer_u.step()
+
+            loss_value = loss.item() if torch.is_tensor(loss) else float(loss)
+            total_loss += loss_value
+            losses.append(loss_value)
+            progress_bar.set_postfix(loss=loss_value)
 
         average_epoch_loss = total_loss / num_batches
         max_epoch_loss = max(losses)
-        print(f"Epoch {epoch + 1} completed. " 
-              f"Average epoch loss: {average_epoch_loss:.5g}. " 
+        print(f"Epoch {epoch + 1} completed. "
+              f"Average epoch loss: {average_epoch_loss:.5g}. "
               f"Max epoch loss: {max_epoch_loss:.5g}")
         epoch += 1
 
@@ -1585,7 +1628,8 @@ def neural_learner(system, data=None, loss_mode='Zubov', layer=3, width=10,
                    poly_deg=2, zero_bias=True, min_poly_deg=2, max_poly_deg=2,
                    a_layers=2, b_layers=2, a_deg=2, b_deg=2,
                    lyap_template=None, h_torch=None, boundary_points=None,
-                   c2_P=None, clf_cutoff=0.5, clf_gain=10.0, CLBF_torch=None): 
+                   c2_P=None, clf_cutoff=0.5, clf_gain=10.0, CLBF_torch=None,
+                   lbfgs_start_epoch=None, lbfgs_lr=1.0, data_stop_epoch=None): 
     
     domain = system.domain
     d = len(system.symbolic_vars)
@@ -1730,7 +1774,7 @@ def neural_learner(system, data=None, loss_mode='Zubov', layer=3, width=10,
                   batch_size, loss_mode, v_max, transform, omega, u_func,
                   f_torch, g_torch, R_inv, K, V_clf, V_net, c2_V, u_net, 
                   optimizer_u, h_torch, boundary_points, c2_P, clf_cutoff,
-                  clf_gain, CLBF_torch)
+                  clf_gain, CLBF_torch, lbfgs_start_epoch, lbfgs_lr, data_stop_epoch)
 
     if lyap_template:
         trained_coeffs = {coeff: sp.Rational(round(net.coeffs[i].item(), 2)) for i, coeff in enumerate(sympy_func_list)}
